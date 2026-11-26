@@ -1,7 +1,8 @@
 ---
 name: develop-convention
 description: >-
-  Development convention for GitHub-hosted repositories: how issues are typed,
+  Development convention for repositories, hosted on GitHub or not hosted at
+  all: how issues are typed,
   written, moved between states and closed; how work branches are named; how
   pull requests relate to issues and get merged; and how changes land on a
   target branch through a merge queue (the platform's own, or the merge-train
@@ -96,6 +97,9 @@ merge queue. That decides which parts of the convention apply:
 |---|---|---|
 | `platform` | The repository can use the hosting platform's merge queue | Issues; pull requests, opened per work branch; the platform's queue, following its own algorithm and way of working |
 | `train` | It cannot | Issues and the merge-train algorithm. No pull request is opened per work branch; the initiator reviews by comparing the work branch with the target branch |
+
+A project that is not hosted on any platform is in train mode, and its issues are
+files; see "Without a hosting platform" in `references/issue.md`.
 
 ## What to read
 

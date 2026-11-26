@@ -12,7 +12,7 @@ it can, the mode is `platform`. If it cannot, the mode is `train`.
 | Prepare | Stands for |
 |---|---|
 | Issue types Bug, Feature, Task | The three issue types |
-| State labels `in-progress`, `needs-info`, `needs-acceptance`, `accepted` | The states In progress, Needs info, and Needs acceptance before and after the initiator has accepted |
+| State labels `in-progress`, `needs-info`, `needs-acceptance` | The states In progress, Needs info, Needs acceptance |
 | Close-reason labels `cannot-reproduce`, `not-a-bug`, `withdrawn` | The close reasons Cannot reproduce, Not a bug, Withdrawn |
 | The three issue forms from `assets/issue-templates/`, copied to `.github/ISSUE_TEMPLATE/` | The body of each issue type |
 

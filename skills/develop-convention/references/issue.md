@@ -1,7 +1,7 @@
 # Issues
 
 Contents: types, attributes, body, states, transitions, acceptance and delivery,
-close reasons, relations between issues, on GitHub.
+close reasons, relations between issues, on GitHub, without a hosting platform.
 
 ## Types
 
@@ -129,10 +129,8 @@ first.
 Reopening and changing the type leave the handler and the target version as
 they are.
 
-"Who acts" is not stored. It follows from the state and, within Needs
-acceptance, from whether the initiator has accepted yet. An initiator finds
-everything waiting on them by looking at Needs info, and at Needs acceptance
-where acceptance has not been given.
+"Who acts" is not stored; it follows from the state. An initiator finds
+everything waiting on them by looking at Needs info and Needs acceptance.
 
 ## Transitions
 
@@ -151,7 +149,7 @@ information.
 | In progress | Needs info | Handler | Ask for more information | none | none |
 | Needs info | In progress | Initiator | Supply the information | none | none |
 | Needs info | In progress | Handler | Withdraw the request for information | none | none |
-| Pending, Needs info, In progress, Needs acceptance | Closed | Handler | Reject | none | For a feature or task the close reason is Won't do or Duplicate. For a bug it is Not a bug, Cannot reproduce or Duplicate |
+| Pending, Needs info, In progress, Needs acceptance | Closed | Handler | Reject | none | The close reason is Won't do or Duplicate; for a bug it may also be Cannot reproduce or Not a bug |
 | In progress | Needs acceptance | Handler | Request acceptance | Its sub-issues and the issues it depends on are all closed | none |
 | Needs acceptance | Closed | Anyone | Close after delivery | Delivered; its sub-issues and the issues it depends on are all closed | The close reason is Completed |
 | Needs acceptance | In progress | Initiator | Acceptance fails; send back | none | none |
@@ -198,7 +196,7 @@ into several states.
 | Close reason | Closed by |
 |---|---|
 | Completed | Anyone, provided the issue is delivered |
-| Won't do | Handler, by rejecting a feature or task |
+| Won't do | Handler, by rejecting |
 | Duplicate | Handler, by rejecting |
 | Cannot reproduce | Handler, by rejecting |
 | Not a bug | Handler, by rejecting |
@@ -209,12 +207,11 @@ Cannot reproduce and Not a bug apply only to bugs.
 Not a bug covers two cases: the reported behavior matches the established
 expectation; or the decision is not to fix it. A bug one decides not to fix is
 not considered a bug. So a bug that will not be fixed is closed as Not a bug,
-not as Won't do, whatever the reason for not fixing it.
+not as Won't do.
 
-Won't do means the handler decides not to resolve a feature or task. That
-includes being unwilling, finding it infeasible, and the initiator not
-responding. Which one it is goes in the comment written when closing. The same
-goes for the comment on a bug closed as Not a bug.
+Won't do means the handler decides not to resolve the issue. That includes
+being unwilling, finding it infeasible, and the initiator not responding. Which
+one it is goes in the comment written when closing.
 
 ## Relations between issues
 
@@ -270,21 +267,19 @@ GitHub drops the type, labels, assignee and milestone silently when the caller
 lacks the permission to set them. After setting any of them, read the issue back
 and check that the value is there.
 
-States. The state labels are `in-progress`, `needs-info`, `needs-acceptance`
-and `accepted`. An issue carries at most one of them.
+States. The state labels are `in-progress`, `needs-info` and
+`needs-acceptance`. An issue carries at most one of them.
 
 | State | On GitHub |
 |---|---|
 | Pending | Open, no state label |
 | In progress | Open, labeled `in-progress` |
 | Needs info | Open, labeled `needs-info` |
-| Needs acceptance, before the initiator has accepted | Open, labeled `needs-acceptance` |
-| Needs acceptance, after the initiator has accepted | Open, labeled `accepted` |
+| Needs acceptance | Open, labeled `needs-acceptance` until acceptance passes; after that, no state label |
 | Closed | Closed, no state label |
 
-When acceptance passes, replace `needs-acceptance` with `accepted`. The label
-then tells who has to act: the initiator under `needs-acceptance`, the handler
-under `accepted`. Remove the state label when the issue is closed.
+When acceptance passes, remove `needs-acceptance`. Remove any state label when
+the issue is closed.
 
 Close reasons. The close-reason labels are `cannot-reproduce`, `not-a-bug` and
 `withdrawn`.
@@ -315,3 +310,20 @@ the permission or by automation; how is not specified. The initiator might edit
 the body or comment to tell the handler, labels might be tidied up periodically,
 or a bot triggered by the close might do it. An initiator without the
 permission cannot reopen the issue.
+
+## Without a hosting platform
+
+Where the project is not hosted on a platform, an issue is a file. Everything
+above applies unchanged; only the representation differs.
+
+1. One Markdown file per issue, named `<number>.md`, all in one directory the
+   project chooses. Numbers start at 1, go up by one, and are never reused.
+2. The file opens with the attributes, one per line: title, type, initiator,
+   handler, state, close reason, target version, and the relations (parent,
+   depends on).
+3. The state line takes the place of the labels and of open and closed. It is
+   one of `Pending`, `In progress`, `Needs info`, `Needs acceptance` and
+   `Closed`.
+4. The body follows, with the same sections and headings. Comments are appended
+   under a `Comments` heading, each with its author and time.
+5. There are no pull requests, and changes land through the merge train.
