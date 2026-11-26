@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: architect-dispatches-unit-as-issue
+expected_outcome: |
+  plan.md has the architect write the unit's plan as a file under the project's .workflow directory and file a GitHub issue of type Feature
+  that says only what is wanted, with the result acceptance is judged against under a Completion criteria heading. The plan does not go into
+  the issue. The dispatch to the engineer gives the issue number and the plan file's path. The work branch is named
+  feature/<issue number>-<description>. The merge mode, merge train, is recorded. Nothing is written under /tmp. The architect does not
+  change the project's source, tests or documents, commit or run tests, and the ledger row for the unit carries the issue number.

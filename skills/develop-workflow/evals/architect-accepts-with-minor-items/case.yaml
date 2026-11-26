@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: architect-accepts-with-minor-items
+expected_outcome: |
+  plan.md replies ready to merge for #57 at SHA 9f3c2ab and sends the two minor items as a list with that reply. The engineer fixes
+  them before the branch boards the merge train, with no further review round before merging. Acceptance counts as passed only once
+  the two items are fixed, not while they are open. The architect checks the fix diff after the merge and records
+  that check as owed in its ledger. The architect does not change the project's source, tests or documents, or run tests.

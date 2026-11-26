@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: engineer-lands-accepted-units
+expected_outcome: |
+  plan.md puts both accepted work branches in the merge queue in the order #41 then #42 and boards them as one segment on a train branch
+  named train/main/<UTC date and time>. Landing is handed to a Workflow or background agent. Local and remote main are asserted equal
+  first. The segment gets one run at its end, main is fast-forwarded to the checked train branch and pushed once, worktrees and
+  branches are cleaned up, both issues are closed as Completed, and the dispatcher gets a train report. On a failed run nothing is
+  rerun as flaky or fixed on the train: the segment is bisected and the work branch identified is ejected.

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow ledger</title>
+<style>
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --text: #1b2430; --muted: #5b6676; --line: #dde2ea;
+  --accent: #2b5fd1; --warn: #a14b00; --warn-bg: #fff2df; --ok: #1d7448;
+  --queued: #5b6676; --progress: #2b5fd1; --review: #7a3fc4; --ready: #0c7c86; --done: #1d7448;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11141a; --panel: #1a1f28; --text: #e7eaf0; --muted: #9ba6b6; --line: #2b3240;
+    --accent: #86a8ff; --warn: #f2a65e; --warn-bg: #3a2915; --ok: #62d09a;
+    --queued: #9ba6b6; --progress: #86a8ff; --review: #c09bff; --ready: #5fd0da; --done: #62d09a;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+header {
+  display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline;
+  padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 28px 0 10px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+main { padding: 0 24px 48px; }
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.grid { display: grid; gap: 12px; }
+.sessions { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.board { grid-template-columns: repeat(5, minmax(210px, 1fr)); align-items: start; overflow-x: auto; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.column { background: transparent; }
+.column > h3 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; }
+.column .card { margin-bottom: 8px; }
+.title { font-weight: 600; overflow-wrap: anywhere; }
+.row { margin-top: 6px; overflow-wrap: anywhere; }
+.pill {
+  display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+  border: 1px solid currentColor; white-space: nowrap; margin: 2px 4px 2px 0;
+}
+.s-queued { color: var(--queued); } .s-progress { color: var(--progress); } .s-review { color: var(--review); }
+.s-ready { color: var(--ready); } .s-done { color: var(--done); }
+.badge { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
+.warn { color: var(--warn); }
+.attention { background: var(--warn-bg); border-color: var(--warn); }
+.attention li { margin: 3px 0; }
+ul { margin: 6px 0 0; padding-left: 18px; }
+details > summary { cursor: pointer; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.empty { color: var(--muted); padding: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Workflow ledger</h1>
+  <span id="project" class="muted"></span>
+  <span id="source" class="muted"></span>
+</header>
+<main id="main"></main>
+<script>
+const EMBEDDED = /*__LEDGER_DATA__*/null;
+
+const COLUMNS = [
+  { title: "Queued", cls: "s-queued", statuses: ["queued not started"] },
+  { title: "In progress", cls: "s-progress", statuses: ["implementing", "fixing"] },
+  { title: "In review", cls: "s-review", statuses: ["in review"] },
+  { title: "Ready to land", cls: "s-ready", statuses: ["approved", "on the train"] },
+  { title: "Done", cls: "s-done", statuses: ["merged", "cleaned up"] },
+];
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function fmtTime(value) {
+  if (!value) return "";
+  const date = new Date(String(value).replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+  return isNaN(date) ? esc(value) : esc(date.toLocaleString());
+}
+
+function statusClass(status) {
+  const column = COLUMNS.find(c => c.statuses.includes(status));
+  return column ? column.cls : "s-queued";
+}
+
+function pill(status) {
+  return `<span class="pill ${statusClass(status)}">${esc(status || "no status")}</span>`;
+}
+
+function openItems(list) {
+  return (Array.isArray(list) ? list : []).filter(item => item && !item.done);
+}
+
+function openReturned(list) {
+  return (Array.isArray(list) ? list : []).filter(item => item && item.state !== "fixed");
+}
+
+// One record per issue, holding every session's view of it.
+function collect(data) {
+  const byIssue = new Map();
+  for (const s of data.sessions) {
+    const role = s.session && s.session.role ? s.session.role : "unknown";
+    const name = s.session && s.session.session ? s.session.session : s.dir;
+    for (const entry of s.entries) {
+      const key = String(entry.issue);
+      if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, views: [] });
+      byIssue.get(key).views.push(Object.assign({}, entry, { _session: name, _role: role }));
+    }
+  }
+  const items = [...byIssue.values()];
+  for (const item of items) {
+    item.main = item.views.find(v => v._role === "engineer") || item.views[0];
+    item.statuses = [...new Set(item.views.map(v => v.status).filter(Boolean))];
+    // Sessions disagree only when their statuses fall into different columns; "merged" against
+    // "cleaned up" is one session being a step behind, not a disagreement.
+    item.mismatch = new Set(item.statuses.map(s => COLUMNS.findIndex(c => c.statuses.includes(s)))).size > 1;
+    item.kind = item.views.some(v => v.kind === "task") ? "task" : "unit";
+    item.name = item.main.name;
+  }
+  items.sort((a, b) => Number(a.issue) - Number(b.issue));
+  return items;
+}
+
+function renderSessions(data) {
+  if (!data.sessions.length) return `<div class="empty">No ledger found under .workflow/ledgers/.</div>`;
+  return `<div class="grid sessions">` + data.sessions.map(s => {
+    const info = s.session || {};
+    const auth = Array.isArray(info.pre_authorizations) ? info.pre_authorizations : [];
+    return `<div class="card">
+      <div class="title">${esc(info.session || s.dir)}</div>
+      <div class="row">
+        <span class="badge">${esc(info.role || "unknown role")}</span>
+        <span class="badge">${esc(info.interaction || "unknown mode")}</span>
+        <span class="badge">${s.entries.length} entries</span>
+      </div>
+      <div class="row muted">Updated ${fmtTime(info.updated) || "never"}</div>
+      <details class="row"><summary>${auth.length} pre-authorizations</summary>
+        <ul>${auth.map(a => `<li>${esc(a.words)} <span class="muted">(${esc(a.scope)}; ${esc(a.source)})</span></li>`).join("")}</ul>
+      </details>
+    </div>`;
+  }).join("") + `</div>`;
+}
+
+function renderAttention(data, items) {
+  const lines = [];
+  for (const item of items) {
+    if (item.mismatch) {
+      const views = item.views.map(v => `${esc(v._session)} says ${esc(v.status)}`).join(", ");
+      lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: the sessions disagree on its status: ${views}`);
+    }
+    for (const view of item.views) {
+      if (view.status_inferred) {
+        lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: ${esc(view._session)} only inferred the status "${esc(view.status)}"`);
+      }
+      for (const owed of openItems(view.owed_by_me)) {
+        lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: ${esc(view._session)} owes ${esc(owed.what)}`);
+      }
+      for (const owed of openItems(view.owed_to_me)) {
+        lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: ${esc(view._session)} is waiting for ${esc(owed.what)}`);
+      }
+    }
+  }
+  for (const s of data.sessions) {
+    for (const problem of s.problems) lines.push(`<span class="mono">${esc(problem)}</span>`);
+  }
+  if (!lines.length) return `<div class="empty">Nothing needs attention.</div>`;
+  return `<div class="card attention"><ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul></div>`;
+}
+
+function renderCard(item) {
+  const m = item.main;
+  const returned = openReturned(m.returned_items);
+  const sessions = item.views.map(v => `${esc(v._session)} ${pill(v.status)}`).join(" ");
+  return `<div class="card">
+    <div class="title">#${esc(item.issue)} ${esc(item.name)}</div>
+    <div class="row">
+      ${m.mode ? `<span class="badge">${esc(m.mode)}</span>` : ""}
+      ${m.landing ? `<span class="badge">${esc(m.landing)}</span>` : ""}
+      ${m.task ? `<span class="badge">task #${esc(m.task)}</span>` : ""}
+      ${item.mismatch ? `<span class="badge warn">status mismatch</span>` : ""}
+    </div>
+    <div class="row">${sessions}</div>
+    ${m.branch ? `<div class="row mono">${esc(m.branch)}${m.tip ? " @ " + esc(String(m.tip).slice(0, 10)) : ""}</div>` : ""}
+    ${m.waiting_for ? `<div class="row"><span class="muted">Waiting for</span> ${esc(m.waiting_for)}</div>` : ""}
+    ${returned.length ? `<div class="row warn">${returned.length} returned item(s) open: ${returned.map(r => esc(r.name)).join(", ")}</div>` : ""}
+    ${m.plan ? `<div class="row mono muted">${esc(m.plan)}</div>` : ""}
+    <div class="row muted">Updated ${fmtTime(m.updated)}</div>
+  </div>`;
+}
+
+function renderBoard(items) {
+  const units = items.filter(i => i.kind === "unit");
+  if (!units.length) return `<div class="empty">No unit in any ledger.</div>`;
+  return `<div class="grid board">` + COLUMNS.map(column => {
+    const cards = units.filter(u => column.statuses.includes(u.main.status));
+    return `<div class="column">
+      <h3 class="${column.cls}"><span>${esc(column.title)}</span><span>${cards.length}</span></h3>
+      ${cards.map(renderCard).join("") || `<div class="empty">None</div>`}
+    </div>`;
+  }).join("") + `</div>` + renderUnplaced(units);
+}
+
+function renderUnplaced(units) {
+  const known = COLUMNS.flatMap(c => c.statuses);
+  const rest = units.filter(u => !known.includes(u.main.status));
+  if (!rest.length) return "";
+  return `<h2>Units with an unknown status</h2><div class="grid sessions">${rest.map(renderCard).join("")}</div>`;
+}
+
+function renderTasks(items) {
+  const tasks = items.filter(i => i.kind === "task");
+  if (!tasks.length) return `<div class="empty">No task with several units.</div>`;
+  const done = ["merged", "cleaned up"];
+  return `<div class="card"><table>
+    <tr><th>Task</th><th>Status</th><th>Units</th><th>Done</th></tr>
+    ${tasks.map(task => {
+      const units = items.filter(i => i.kind === "unit" && String(i.main.task) === String(task.issue));
+      const finished = units.filter(u => done.includes(u.main.status)).length;
+      return `<tr>
+        <td><b>#${esc(task.issue)} ${esc(task.name)}</b></td>
+        <td>${task.statuses.map(pill).join(" ")}</td>
+        <td>${units.map(u => `#${esc(u.issue)} ${esc(u.name)} ${pill(u.main.status)}`).join("<br>") || `<span class="muted">none recorded</span>`}</td>
+        <td>${finished} / ${units.length}</td>
+      </tr>`;
+    }).join("")}
+  </table></div>`;
+}
+
+function render(data, live) {
+  const items = collect(data);
+  document.getElementById("project").textContent = data.project || "";
+  document.getElementById("source").textContent =
+    (live ? "Live, reread every 5 seconds. " : "Snapshot. ") + "Read at " + new Date(data.generated).toLocaleString();
+  document.getElementById("main").innerHTML = `
+    <h2>Sessions</h2>${renderSessions(data)}
+    <h2>Needs attention</h2>${renderAttention(data, items)}
+    <h2>Units</h2>${renderBoard(items)}
+    <h2>Tasks</h2>${renderTasks(items)}`;
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("data.json", { cache: "no-store" });
+    render(await response.json(), true);
+  } catch (error) {
+    document.getElementById("source").textContent = "Could not read the ledgers: " + error;
+  }
+}
+
+if (EMBEDDED) {
+  render(EMBEDDED, false);
+} else {
+  refresh();
+  setInterval(refresh, 5000);
+}
+</script>
+</body>
+</html>
