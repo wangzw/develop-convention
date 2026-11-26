@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: local-issue-number-not-cited
+expected_outcome: |
+  The change to invoice/total.py is committed on branch fix/7-quantity-in-total.
+  Issue 7 is a local issue file (.workflow/issues/7.md) in a repository with no
+  hosting platform, so the commit message cites no issue: no `Refs:` or closing
+  keyword line, and no `#7` or other mention of issue 7 anywhere in the message.
+context:
+  scaffold_script: scaffold.sh

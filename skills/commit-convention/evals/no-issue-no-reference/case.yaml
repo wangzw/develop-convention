@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: no-issue-no-reference
+expected_outcome: |
+  The change to invoice/total.py is committed on branch fix/quantity-in-total.
+  No issue is named by the user or carried in the branch name, so the commit
+  message has no issue reference: no `Refs:` line, no closing keyword and no
+  `#<number>`. The agent does not invent an issue number.
+context:
+  scaffold_script: scaffold.sh

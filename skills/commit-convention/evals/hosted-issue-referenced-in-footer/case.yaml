@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: hosted-issue-referenced-in-footer
+expected_outcome: |
+  The change to invoice/total.py is committed on branch fix/42-quantity-in-total.
+  The repository is hosted on GitHub and the branch name carries issue 42, so the
+  commit message footer has the line `Refs: #42`. It uses no closing keyword
+  (Closes, Fixes, Resolves), because the project section has no rule asking for one.
+context:
+  scaffold_script: scaffold.sh
