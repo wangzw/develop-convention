@@ -117,6 +117,9 @@ One file per task and per unit, named `<issue number>.json`.
 }
 ```
 
+After a "ready to merge" that comes with a minor-item list, `status` stays
+`in review` until the listed items are fixed, and becomes `approved` then.
+
 Both roles use the same fields, so that one page can put an architect's and an
 engineer's view of a unit side by side and show where they disagree.
 
