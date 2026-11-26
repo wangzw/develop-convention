@@ -94,3 +94,7 @@ apply to it. See `merge-queue.md`.
 
 Keeping the history linear on GitHub means merging without a merge commit:
 either a squash merge or a rebase merge.
+
+With a squash merge the pull request becomes one commit whose header is the
+title. Write the title as a commit header, and the squash commit's message, in
+the repository's commit convention (the `commit-convention` skill).

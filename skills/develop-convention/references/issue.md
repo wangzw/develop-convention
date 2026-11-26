@@ -15,6 +15,9 @@ The type is an attribute of the issue, but it decides three other things:
 
 1. What the body must contain.
 2. An extra requirement for completion: a bug must have a test that reproduces it.
+   The only exemption is a test that cannot be written: the handler states the
+   reason explicitly, and the initiator confirms the exemption before the change
+   lands.
 3. Which close reasons are available.
 
 All types share the same states and the same attributes. They differ only in

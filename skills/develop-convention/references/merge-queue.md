@@ -33,7 +33,9 @@ platform's merge queue. With this algorithm:
    branch is meant for. How is not specified.
 3. The merge queue cares only about merging, not about issues. An issue that can
    be closed automatically is closed automatically; otherwise it is closed by
-   hand.
+   hand. With no pull request, only a closing keyword in a landed commit
+   message closes an issue automatically, and commit messages carry closing
+   keywords only where the project's commit convention asks for them.
 
 To trigger the automated checks the queue may use a pull request on the hosting
 platform, called a check request. A check request is not a pull request in the
@@ -83,7 +85,8 @@ target branch to the end of that segment.
    work branches are then stacked on it in order.
 3. When a work branch is stacked on the train, keep its original commits where
    possible; where they cannot be kept, squash them into one commit. The project
-   decides what counts as "cannot be kept".
+   decides what counts as "cannot be kept". The squashed commit's message
+   follows the repository's commit convention.
 4. Only the merge queue writes to train branches. A train branch is deleted once
    its segment has landed, failed or been voided.
 
