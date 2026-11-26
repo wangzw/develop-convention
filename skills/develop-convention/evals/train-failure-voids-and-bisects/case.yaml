@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: train-failure-voids-and-bisects
+expected_outcome: |
+  plan.md handles the failed first segment by the merge-train algorithm.
+  The second segment is voided at once, without waiting for its run, and d
+  returns to waiting.
+  No segment is in front of the first one, so bisection starts inside it:
+  its first half is checked as a new segment that starts from main.
+  While bisection is going on, the waiting work branches d, e and f do not
+  board.
+  When bisection ends, the work branch it identified is ejected from the merge
+  queue and does not come back by itself; the work branches in front of it in
+  the segment land on main; the ones behind it return to waiting, ahead of
+  work branches that entered the queue later.
+  The failure is not retried as a possible flaky failure before bisecting.

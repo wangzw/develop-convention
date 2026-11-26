@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: bug-issue-has-required-sections
+expected_outcome: |
+  plan.md describes filing one issue of type Bug, written in English.
+  The issue body has the four sections a bug requires, under these headings:
+  Affected version (v1.4.2), Steps to reproduce (the curl command),
+  Environment (macOS 14.5), and Completion criteria (the expected behavior:
+  the request must not return 500; it returns 401 or logs in).
+  The new issue is left in the Pending state: open, with no state label.

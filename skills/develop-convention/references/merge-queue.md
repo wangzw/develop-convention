@@ -1,0 +1,250 @@
+# Merge queue
+
+Contents: scope, purpose, relation to pull requests and issues, terms, branches,
+check requests, entering the queue, boarding, checking, landing, failure,
+changes midway, after ejection or drop.
+
+## Scope
+
+A repository that can use the hosting platform's merge queue uses it, following
+the platform's algorithm and way of working. A repository that cannot uses the
+algorithm in this file. The rest of this file is about that second case, train
+mode.
+
+This file defines the algorithm and the branches it uses. It does not say which
+tool implements it.
+
+## Purpose
+
+The target branch must keep a linear history. When several work branches wait to
+land, each one that lands forces the ones behind it to rebase and rerun the
+automated checks, which wastes compute and time. The merge queue checks waiting
+work branches in batches and lands them in batches, so that fewer check runs are
+needed and everything lands sooner.
+
+## Relation to pull requests and issues
+
+The pull request rules in `pr.md` are used only when the repository uses the
+platform's merge queue. With this algorithm:
+
+1. No pull request is opened per work branch. The initiator reviews by comparing
+   the work branch with the target branch.
+2. When requesting acceptance, the handler states which target branch the work
+   branch is meant for. How is not specified.
+3. The merge queue cares only about merging, not about issues. An issue that can
+   be closed automatically is closed automatically; otherwise it is closed by
+   hand.
+
+To trigger the automated checks the queue may use a pull request on the hosting
+platform, called a check request. A check request is not a pull request in the
+sense of `pr.md`. See "Check requests".
+
+## Terms
+
+Each target branch has its own merge queue, with its own waiting branches and
+its own train.
+
+| Term | Meaning |
+|---|---|
+| Run | One complete pass of the project's automated checks |
+| Waiting work branch | A work branch that has been put in the merge queue and is not on the train at the moment |
+| Train | The work branches stacked in order on the target branch that are being checked or bisected and have not landed yet |
+| Segment | A group of work branches that boarded together, or a part split off from a failed segment during bisection. Each segment has one train branch and gets one run |
+| Check request | A pull request opened on the hosting platform in order to run the automated checks on a train branch. It is not a pull request in the sense of `pr.md` |
+| Train capacity | The most work branches the train may hold at once, counted across all segments. It is 8 |
+| Void | A segment is given up: its run is stopped, its train branch deleted, its check request ended, and its work branches return to waiting |
+| Return to waiting | A work branch leaves the train and is a waiting work branch again. Nobody has to put it back |
+| Eject | A work branch is identified as the one that caused a failure and leaves the merge queue |
+| Drop | A work branch no longer meets the condition for entering the queue, or conflicts with the target branch, and leaves the merge queue |
+
+An example with three segments:
+
+```
+target <- [A B C] <- [D] <- [E F]        waiting: G H
+```
+
+The letters are work branches. Each segment's run covers everything from the
+target branch to the end of that segment.
+
+## Branches
+
+| Branch | Purpose | Name | Lifetime |
+|---|---|---|---|
+| Target branch | Where changes land | Chosen by the project | Long-lived |
+| Work branch | The changes of one piece of work | See "Work branches" in `SKILL.md` | Until it lands or is abandoned |
+| Train branch | One segment of the train; the automated checks run against it | `train/<target branch>/<time>` | Until the segment lands, fails or is voided |
+
+1. Each segment has one train branch. The time in the name is when the segment
+   is built, as date plus time of day in UTC, for example
+   `train/main/20261126-153045`. A further segment built in the same second gets
+   a sequence number, for example `train/main/20261126-153045-2`.
+2. A train branch starts from the end of the previous segment's train branch;
+   the first segment starts from the end of the target branch. The segment's
+   work branches are then stacked on it in order.
+3. When a work branch is stacked on the train, keep its original commits where
+   possible; where they cannot be kept, squash them into one commit. The project
+   decides what counts as "cannot be kept".
+4. Only the merge queue writes to train branches. A train branch is deleted once
+   its segment has landed, failed or been voided.
+
+## Check requests
+
+How the automated checks are triggered on a train branch is not specified. One
+way is to open a pull request for the train branch on the hosting platform. That
+pull request is called a check request.
+
+On the platform a check request and a pull request are the same kind of object,
+but they are different things. A pull request is the unit of review defined in
+`pr.md`. A check request is only a means of triggering the automated checks, and
+none of the rules in `pr.md` apply to it.
+
+| | Pull request | Check request |
+|---|---|---|
+| Purpose | Review the changes of one piece of work | Trigger the automated checks on a train branch |
+| Opened by | The handler | The merge queue |
+| Source branch | A work branch | A train branch |
+| Review | The initiator reviews it; the review is part of acceptance | Nobody reviews it |
+| Relation to issues | Must relate to at least one issue | Need not relate to any issue |
+| States | Draft, Ready for review, Merged, Closed | Not applicable; it is opened and ended with its segment |
+| Acceptance and delivery | Acceptance must pass before merging | Plays no part in judging acceptance or delivery |
+
+Recognize and handle a check request like this:
+
+1. Its source branch is a train branch, and its title is the train branch's
+   name.
+2. It is opened when the segment is built and ended when the segment lands,
+   fails or is voided. Whether the platform shows it as merged or closed has no
+   meaning in the convention.
+
+## Entering the queue
+
+Entering the queue is an action: someone puts the work branch at the tail of
+the merge queue of the target branch it is meant for. Who does this is not
+specified.
+
+The condition for putting it there is that the initiator has accepted the
+current content of this work branch. Whoever puts it in the queue is responsible
+for the condition being met; the merge queue does not check it.
+
+## Boarding
+
+Waiting work branches board when both conditions hold:
+
+1. Another run of the automated checks can be started now.
+2. The train is not full.
+
+On boarding, the waiting work branches are attached in order to the tail of the
+train as one segment, and a run starts at once. A segment holds no more work
+branches than the train has free places.
+
+When the conditions do not hold, the work branches wait. Those waiting
+accumulate and board together once the conditions hold. When the train is full,
+waiting work branches can board as soon as a segment at the front lands and
+frees places; they do not wait for the whole train to finish.
+
+Whether another run can be started is judged by the environment, and this file
+sets no number. On CI, for example, look at whether idle runners are enough for
+one more run; when running locally, look at whether the tests can run
+concurrently and whether resources are plentiful.
+
+So when resources are plentiful, they are traded for time and a single work
+branch may form a segment as soon as it arrives. When resources are tight, the
+queue falls back to waiting and batching. Train capacity is the last limit.
+
+Waiting work branches are served first come, first served. The merge queue does
+not tell urgent work from other work.
+
+A work branch that conflicts when boarding does not board; the others board as
+usual. If it conflicts with the target branch itself, drop it. If it conflicts
+only with content on the train that has not landed yet, leave it waiting and
+judge again once that content has landed or left the train.
+
+## Checking
+
+Each segment gets one run, on the content at its end. The other commits inside
+the segment are not checked separately.
+
+A run that times out counts as a failure. The project sets the time limit.
+
+Content that has already passed is not run again. When a segment's content is
+identical to content that already passed the automated checks, skip the run and
+treat it as passed. For example: there is no other segment on the train, a
+single work branch boards, and it already sits on the latest commit of the
+target branch and has passed the checks there. Content identical to content that
+failed is run again as usual.
+
+A handler may run the automated checks on its own work branch at will. This is
+not required.
+
+## Landing
+
+Segments land in order. When a segment has passed its run and every segment in
+front of it has landed, the target branch is fast-forwarded to the end of the
+segment's train branch, and the segment's work branches land with it as a whole.
+What lands is exactly the content that was checked.
+
+## Failure
+
+The principle for handling a failure: land what can land as soon as possible;
+the rest returns to waiting and is formed into segments again.
+
+When a segment's run does not pass:
+
+1. The segments behind it are voided at once. The segments in front of it are
+   unaffected and land as usual when they pass.
+2. The segment waits for the segments in front of it. If any of them does not
+   pass, this segment is voided too. If all of them pass, bisect within this
+   segment.
+
+Bisection finds the first work branch that causes the failure. Check the first
+half of the segment as a new segment: if it passes, the problem is in the second
+half; if it does not, the problem is in the first half. Narrow down this way to
+a single work branch. When the number of work branches is odd, the first half
+takes the extra one. Every part checked during bisection is treated as an
+ordinary segment with its own train branch: the first part starts from where the
+failed segment started, and each later part starts from the end of the part
+before it; when a part does not pass, the parts behind it are voided. When
+resources are idle, several parts may be checked at once.
+
+The part whose content would equal the failed segment's is not run again. Once
+everything in front of the last remaining work branch has passed, that work
+branch is the one identified.
+
+When bisection ends:
+
+1. Eject the work branch it identified.
+2. The work branches in front of it in the segment land on the target branch.
+3. The work branches behind it in the segment return to waiting.
+
+From the moment a segment does not pass until bisection ends or stops, waiting
+work branches do not board.
+
+Work branches that return to waiting are ordered by when they originally entered
+the queue, ahead of those that entered later.
+
+A flaky failure gets no special treatment. It is handled as a failure.
+
+## Changes midway
+
+A work branch that is waiting or on the train must be dropped when it gets new
+commits, or when it no longer meets the condition for entering the queue.
+
+When a work branch on the train is dropped, its segment and the segments behind
+it are voided, and the other work branches return to waiting to be formed into
+segments again. When a work branch is dropped during bisection, bisection stops
+and the other work branches of the segment being bisected return to waiting.
+
+When the target branch is changed directly, bypassing the merge queue, the whole
+train is voided and all its work branches return to waiting to be formed into
+segments again. A truly urgent change is handled exactly this way: it does not
+board the train; it is checked on its own and landed directly on the target
+branch.
+
+## After ejection or drop
+
+A work branch that was ejected or dropped does not return to waiting by itself.
+It has to be put in the queue again, under the same condition, at the tail.
+
+For a work branch ejected because of a failed run, the earlier acceptance still
+stands as long as its content has not changed, so it can be put in the queue
+again directly.

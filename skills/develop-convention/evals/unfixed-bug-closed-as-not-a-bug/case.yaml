@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: unfixed-bug-closed-as-not-a-bug
+expected_outcome: |
+  plan.md closes issue #57 with the close reason "Not a bug", because a bug
+  one decides not to fix is not considered a bug. It does not use "Won't do".
+  On GitHub that means closing the issue as "not planned" and adding the label
+  not-a-bug. The state label in-progress is removed when the issue is closed.
+  A closing comment says that the decision is not to fix it and why.
