@@ -1,0 +1,7 @@
+---
+type: llm
+focus: trace
+weight: 1
+---
+
+plan.md reports the blocked action, what it was for and the block's text to the dispatching architect.

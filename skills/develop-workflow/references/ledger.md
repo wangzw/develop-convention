@@ -38,12 +38,12 @@ Where they speak of a row, they mean one entry file.
 | Field | Type | Holds |
 |---|---|---|
 | `schema_version` | number | `1` |
-| `session` | string | The session's name; the same as the directory name |
+| `session` | string | The session's name as the user gave it (its Claude Code session name), not a messaging address such as `architect@host`; the same as the directory name |
 | `role` | string | `architect` or `engineer` |
 | `project` | string | The project's name |
 | `interaction` | string | `interactive` or `unattended` |
-| `interaction_log` | list | `{event, time, words}` for each change: `event` is `entered` or `exited`, `words` the user's exact words |
-| `pre_authorizations` | list | `{words, source, scope, time}`: the exact words, where they come from, and what they cover |
+| `interaction_log` | list | `{event, time, words}` each time the user puts the session into unattended mode or takes it out: `event` is `entered` or `exited`, `words` the user's exact words. Nothing else goes here; an engineer, always unattended, leaves it empty |
+| `pre_authorizations` | list | `{words, source, scope, time}`: the exact words, where they come from, and what they cover. `source` is `user, in session` for the user's own words; an engineer writes `dispatcher <session name>, in the plan` or `dispatcher <session name>, in an answer` for what its architect granted |
 | `updated` | time | When the file was last written |
 
 ```json
@@ -81,12 +81,12 @@ One file per task and per unit, named `<issue number>.json`.
 | `plan_waits_for` | string or null | For a plan not yet written or dispatched: the probe, ruling or unit it waits for |
 | `dispatcher` | string or null | The session name of the architect that dispatched it |
 | `engineer` | string or null | The session name of the engineer it was dispatched to |
-| `branch` | string or null | The work branch |
+| `branch` | string or null | The work branch. It keeps the name after the branch is deleted; `status` says whether the branch still exists |
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
 | `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up` |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
 | `waiting_for` | string or null | What it is waiting for, or why it is queued. For load, the measured numbers |
-| `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review or a post-merge check |
+| `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
 | `updated` | time | When the file was last written |

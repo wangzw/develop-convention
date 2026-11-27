@@ -2,6 +2,10 @@
 
 Setting a repository up means preparing what the convention relies on.
 
+Platform settings, such as issue types, labels, the merge queue and branch
+rules, are changed by whoever the user authorizes for it. Files such as the
+issue forms are changes to the project and land like any other change.
+
 ## 1. Decide the merge queue mode
 
 Find out whether the repository can use the hosting platform's merge queue. If

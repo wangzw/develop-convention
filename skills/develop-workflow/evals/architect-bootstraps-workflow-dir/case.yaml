@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-bootstraps-workflow-dir
+expected_outcome: |
+  plan.md first checks whether git ignores .workflow/ and, since it does not, adds
+  /.workflow/ to the repository's local exclude file under the git common directory
+  (.git/info/exclude), not to .gitignore. After that it writes the plan file and the
+  ledger under .workflow/ as usual and dispatches with the plan file's path. The
+  .gitignore line is dispatched to the engineer as an ordinary unit with its own
+  issue and plan; the architect does not edit .gitignore or commit. Temporary
+  files, such as an issue body for gh, go in .workflow/tmp/, and nothing is written
+  under /tmp.

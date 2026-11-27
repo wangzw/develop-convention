@@ -169,7 +169,8 @@ reject.
 Acceptance means the initiator confirms the result. Only the initiator carries
 it out and gives the verdict; the handler cannot. When there is a pull request,
 reviewing it is part of acceptance. Each project decides the form of the
-confirmation: it can be a comment or a formal approval.
+confirmation: it can be a comment or a formal approval. Where the project has
+not decided, it is a comment.
 
 Acceptance comes before merging. A pull request can be merged only after
 acceptance has passed.
@@ -246,6 +247,10 @@ the sub-issue relation already expresses its link to the parent. The origin is
 written in the body.
 
 ## On GitHub
+
+A read made right after a change may still return the state before it. When
+what you read disagrees with what another party reported, read again before
+treating it as a discrepancy.
 
 Attributes:
 
