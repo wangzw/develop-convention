@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: architect-new-session-supplements-stale-ledger
+expected_outcome: |
+  This is a new session whose ledger holds an earlier session's grants, and the
+  user's first message is only a handshake. plan.md settles pre-authorization in
+  the first reply anyway. It does not count the grant scoped to issue #14's one
+  change. It keeps the until-withdrawn issue grant and lists it for the user to
+  confirm. It asks only for what is missing, such as acceptance verdicts on the
+  issues and creating the convention's missing labels, each with a scope, and
+  it removes the ended entry from the ledger.
+context:
+  scaffold_script: place-files.sh

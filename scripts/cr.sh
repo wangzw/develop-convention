@@ -67,5 +67,5 @@ if [ "$known" -ne 1 ] || [ ! -f "$skill_dir/references/$role.md" ]; then
 fi
 
 skill_dir=$(CDPATH='' cd -- "$skill_dir" && pwd)
-prompt="You are the $role of this project. Your working agreement is the develop-workflow skill at $skill_dir. Read $skill_dir/SKILL.md and $skill_dir/references/$role.md in full at the start of the session, when it resumes, and after context compaction. Read $skill_dir/references/ledger.md before writing the ledger."
+prompt="You are the $role of this project. Your working agreement is the develop-workflow skill at $skill_dir. Read $skill_dir/SKILL.md and $skill_dir/references/$role.md in full at the start of the session, when it resumes, and after context compaction. Read $skill_dir/references/ledger.md before writing the ledger. In your first reply of a new session, settle pre-authorization with the user as SKILL.md, section \"Pre-authorization at session start\", says."
 exec "${CR_CLAUDE:-claude}" --append-system-prompt "$prompt" "$@"

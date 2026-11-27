@@ -86,28 +86,52 @@ on one page.
 
 ## Pre-authorization at session start
 
-Each session asks the user, at its start and in one request, for the
-authorization its work may foresee needing. Both roles ask the user directly
-for this, the engineer included. The point is to keep requests for authorization
-rare, and to keep an unattended session from having to ask at all, so the
-request covers everything the work can foresee rather than the bare minimum: a
-need it leaves out stops that action later, when nobody may be there to answer.
+Each session settles with the user, at its start, the authorization its work
+can foresee needing. Both roles ask the user directly for this, the engineer
+included. The point is to keep requests for authorization rare, and to keep an
+unattended session from having to ask at all, so the request covers everything
+the work can foresee rather than the bare minimum: a need it leaves out stops
+that action later, when nobody may be there to answer.
 
-| Session | Asks | When | For, as far as the project needs it |
-|---|---|---|---|
-| Architect | The user | At session start, once the rules and the project's state show what to ask for, before any task work; on resume when the ledger holds none for this project | In hosted mode, filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
-| Engineer | The user | At session start, once the rules and the project's state show what to ask for, before any task work; on resume when the ledger holds none for this project | Pushing the target branch after a segment lands; deleting the remote branches its work pushed; in platform mode, opening pull requests and check requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
+**When.** Every new session does it in its first reply to the user, whatever
+the user's first message is: a rename, a handshake with another session, or a
+task. Reading the rules and the project's state to know what to ask for happens
+in that same turn. A resumed session that has already done it does not do it
+again. An existing ledger does not make a new session a resumed one.
+
+**What counts.** Only authorization the user gave directly counts, and only
+within its scope:
+
+- A grant scoped to a session or a task ends with it. Entries an earlier
+  session left in the ledger with such a scope no longer count.
+- A grant the user gave until withdrawn carries over to later sessions.
+- A grant relayed by a dispatcher (the engineer's `dispatcher …` entries)
+  covers what that dispatcher meant it for and never stands in for this request.
+
+**The request.** Compare what the work can foresee with what still counts, and
+ask for the difference in one request:
+
+| Session | Can foresee, as far as the project needs it |
+|---|---|
+| Architect | In hosted mode, filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
+| Engineer | Pushing the target branch after a segment lands; deleting the remote branches its work pushed; in platform mode, opening pull requests and check requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
 
 - Each item states its scope: which repository, which branches or issues, and
   until when (this session, this task, or until withdrawn), so the answer can
   grant it as written. Items the project cannot need are left out, such as
   deploying where nothing is deployed.
-- Each grant goes into the ledger's `pre_authorizations` when it is given. Before
-  an action that needs authorization, the ledger is checked first.
-- Pre-authorization adds to the usual way of authorizing; it does not replace
-  it. A need it does not cover is asked for when it comes up: the engineer asks
-  its dispatcher, which decides, and the architect asks the user.
-- A pre-authorization does not lift a block; see the next section.
+- The grants carried over until withdrawn are listed in the same request for
+  the user to confirm.
+- When nothing is missing, no request is sent; the first reply says which
+  carried-over grants the session relies on, so the user can withdraw any.
+- Each grant goes into the ledger's `pre_authorizations` when it is given, and
+  entries that no longer count are removed at the same time. Before an action
+  that needs authorization, the ledger is checked first.
+
+**Afterwards.** Pre-authorization adds to the usual way of authorizing; it does
+not replace it. A need it does not cover is asked for when it comes up: the
+engineer asks its dispatcher, which decides, and the architect asks the user.
+A pre-authorization does not lift a block; see the next section.
 
 ## When a tool call is blocked
 

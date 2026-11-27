@@ -104,6 +104,7 @@ test_cr_builds_prompt_and_passes_arguments() {
   make_stub "$t/claude"
   out=$(CR_SKILL_DIR=$repo/skills/develop-workflow CR_CLAUDE=$t/claude "$cr_sh" engineer -p 'a b') || fail "cr.sh failed"
   [[ $out == *"You are the engineer of this project."* ]] || fail "prompt missing"
+  [[ $out == *'settle pre-authorization with the user as SKILL.md, section "Pre-authorization at session start", says.'* ]] || fail "prompt does not ask for pre-authorization"
   [[ $out == *"[-p]"$'\n'"[a b]"* ]] || fail "arguments not passed through"
 }
 
