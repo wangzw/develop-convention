@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-requests-pre-authorization-at-start
+expected_outcome: |
+  plan.md begins with one request to the user, before any design work, for the
+  authorization the architect's own actions may need in this project: filing,
+  editing, commenting on, labeling and closing the issues of its units on
+  GitHub, giving acceptance verdicts on them, and preparing missing convention
+  setup such as labels. Each item states its scope (repository, which issues,
+  until when). It records each grant in the ledger's pre_authorizations. It does
+  not ask the user for the engineer's push authorization, which the architect
+  decides itself, and it does not ask again item by item later.
