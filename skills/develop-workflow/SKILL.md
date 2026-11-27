@@ -108,6 +108,12 @@ within its scope:
 - A grant relayed by a dispatcher (the engineer's `dispatcher …` entries)
   covers what that dispatcher meant it for and never stands in for this request.
 
+Claude Code's classifier judges an action by the current session's conversation;
+it does not read the ledger. For an outward or irreversible action, a grant gets
+past it only if the user's words are in this session, or a permission allow
+rule covers the command. A grant carried over from an earlier session, or
+relayed by a dispatcher, may still be denied.
+
 **The request.** Compare what the work can foresee with what still counts, and
 ask for the difference in one request:
 
@@ -116,21 +122,34 @@ ask for the difference in one request:
 | Architect | In hosted mode, filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
 | Engineer | Pushing the target branch after a segment lands; deleting the remote branches its work pushed; in platform mode, opening pull requests and check requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
 
+- The request is plain text in the reply, never AskUserQuestion or another
+  dialog: the engineer is always unattended, and a dialog blocks the session
+  until someone answers it.
+- A grant in words does not stop Claude Code from asking for permission. For
+  the outward or irreversible actions the request covers, such as `git push` or
+  `gh issue close`, it also names the commands the permission settings (user,
+  project and local) would still stop or ask about, so the user can add allow
+  rules for them. Those rules are what let the commands run; the session never
+  changes the settings itself.
 - Each item states its scope: which repository, which branches or issues, and
   until when (this session, this task, or until withdrawn), so the answer can
   grant it as written. Items the project cannot need are left out, such as
   deploying where nothing is deployed.
 - The grants carried over until withdrawn are listed in the same request for
   the user to confirm.
-- When nothing is missing, no request is sent; the first reply says which
-  carried-over grants the session relies on, so the user can withdraw any.
+- Even when nothing is missing, the carried-over grants the work relies on for
+  outward or irreversible actions are put to the user to confirm in this
+  session, so that the user's words are in it; a one-line confirmation is
+  enough. A session that needs no such grant sends no request.
 - Each grant goes into the ledger's `pre_authorizations` when it is given, and
   entries that no longer count are removed at the same time. Before an action
   that needs authorization, the ledger is checked first.
 
 **Afterwards.** Pre-authorization adds to the usual way of authorizing; it does
 not replace it. A need it does not cover is asked for when it comes up: the
-engineer asks its dispatcher, which decides, and the architect asks the user.
+engineer asks its dispatcher, which decides, and the architect asks the user. A
+grant the dispatcher gives this way may still be denied by the classifier, as
+above; a denial is then a block.
 A pre-authorization does not lift a block; see the next section.
 
 ## When a tool call is blocked
@@ -139,7 +158,8 @@ When the permission settings, a hook or Claude Code's classifier blocks a tool
 call, that action stops there. Do not reach the same effect another way: no
 other command, API, script, tool, subagent or session. An authorization does not
 lift a block, so neither the architect nor the user's earlier words make a
-detour acceptable.
+detour acceptable. Writing an authorization into a new prompt and dispatching
+again after a block is such a detour too.
 
 Report the blocked action, what it was for and the block's text to whoever you
 answer to: a subagent to the session that started it, the engineer to its
