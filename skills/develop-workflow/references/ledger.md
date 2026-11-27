@@ -137,4 +137,12 @@ python3 <this skill>/scripts/ledger_dashboard.py <project root> --serve
 
 The first form writes a snapshot to `<project root>/.workflow/dashboard.html`.
 The second serves a page on `127.0.0.1` that rereads the ledgers every few
-seconds. The script only reads the ledgers; it never changes them.
+seconds; `--host <address>` binds another address and `--port` another port
+(default 3120; 0 picks a free one). The script only reads the ledgers; it never
+changes them.
+
+The page is served only when the user asks for it, and the session that started
+it stops it when that session ends; it is not left running. It binds another
+address than `127.0.0.1` only when the user asks to open it from another
+machine, and then the address the user browses from, which the machine's local
+memory may record. Anyone who can reach that address can read every ledger.

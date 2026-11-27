@@ -3,6 +3,8 @@
 
     ledger_dashboard.py <project root>            write .workflow/dashboard.html
     ledger_dashboard.py <project root> --serve    serve a page that rereads the ledgers
+    ledger_dashboard.py <project root> --serve --host <address>
+                                                  serve on another address than 127.0.0.1
 
 The script only reads the ledgers. The format it checks is the one defined in
 references/ledger.md.
@@ -13,6 +15,7 @@ import datetime
 import http.server
 import json
 import pathlib
+import socket
 import sys
 
 TEMPLATE = pathlib.Path(__file__).resolve().parent.parent / "assets" / "dashboard.html"
@@ -149,7 +152,7 @@ def page(data=None):
     return template.replace(PLACEHOLDER, embedded)
 
 
-def serve(project, port):
+def serve(project, host, port):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path in ("/", "/index.html"):
@@ -170,8 +173,12 @@ def serve(project, port):
         def log_message(self, format, *args):
             """Stay quiet: the page asks for the data every few seconds."""
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"Ledger dashboard for {project} at http://127.0.0.1:{server.server_address[1]}/", flush=True)
+    class Server(http.server.ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    server = Server((host, port), Handler)
+    shown = f"[{host}]" if ":" in host else host
+    print(f"Ledger dashboard for {project} at http://{shown}:{server.server_address[1]}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -184,6 +191,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", nargs="?", default=".", help="the project root (default: the current directory)")
     parser.add_argument("--serve", action="store_true", help="serve a page that rereads the ledgers every few seconds")
+    parser.add_argument("--host", default="127.0.0.1", help="address for --serve to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=3120, help="port for --serve (default: 3120; 0 picks a free one)")
     parser.add_argument("--output", help="where to write the snapshot (default: <project>/.workflow/dashboard.html)")
     args = parser.parse_args()
@@ -192,7 +200,7 @@ def main():
     if not project.is_dir():
         sys.exit(f"{project} is not a directory")
     if args.serve:
-        serve(project, args.port)
+        serve(project, args.host, args.port)
         return
 
     data = load(project)
