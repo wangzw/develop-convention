@@ -19,7 +19,7 @@ repository no longer has.
 EOF
 }
 
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 dest=${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}
 mode="copy"
 force=0
