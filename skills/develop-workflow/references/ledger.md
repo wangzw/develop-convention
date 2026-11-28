@@ -32,6 +32,11 @@ Where they speak of a row, they mean one entry file.
 5. Write a file whole each time you change it, and set `updated`.
 6. A session writes only its own directory. It reads other sessions' ledgers
    and never writes there.
+7. Text a session writes, such as names, what it waits for, `for_user` items and
+   decisions, is in English unless the user has asked for another language. The
+   user's choice is recorded in the project's memory, and every session of the
+   project reads it from there. The user's exact words, such as in `words`, are
+   kept as said, never translated.
 
 ## session.json
 
@@ -196,7 +201,9 @@ changes them.
 
 The page puts first what needs the user's decision: the open `for_user` items
 of every session. Then come the board of units, the tasks, every session's
-`decisions` newest first, and the sessions. Issue and pull request numbers link
+`decisions` newest first, and the sessions. Done units and decisions only grow,
+so the page shows the latest of each, the 10 most recently done units and the
+20 newest decisions, and folds the rest; the ledgers keep them all. Issue and pull request numbers link
 to the repository in hosted mode. Format problems are listed last, folded, for
 the sessions to fix; disagreements between sessions are not shown, since the
 sessions settle them by reconciling.

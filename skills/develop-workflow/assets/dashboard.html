@@ -70,6 +70,10 @@ a { color: var(--accent); }
 <script>
 const EMBEDDED = /*__LEDGER_DATA__*/null;
 
+// Done units and decisions only grow; the page shows the latest and folds the rest.
+const RECENT_DONE = 10;
+const RECENT_DECISIONS = 20;
+
 const COLUMNS = [
   { title: "Queued", cls: "s-queued", statuses: ["queued not started"] },
   { title: "In progress", cls: "s-progress", statuses: ["implementing", "fixing"] },
@@ -186,16 +190,21 @@ function renderAttention(data) {
     <div class="muted">${esc(i._session)}, ${fmtTime(i.time)}</div></li>`).join("")}</ul></div>`;
 }
 
+function decisionRows(list) {
+  return list.map(d => `<tr>
+    <td>${fmtTime(d.time)}</td><td>${issueLink(d.issue, d._repo)}</td><td>${esc(d.what)}</td><td>${esc(d.why)}</td>
+    <td>${d.reversible ? esc(d.undo) : "cannot be undone"}</td><td>${esc(d.authorization || "")}</td><td>${esc(d._session)}</td>
+  </tr>`).join("");
+}
+
 function renderDecisions(data) {
   const decisions = sessionItems(data, "decisions");
   if (!decisions.length) return `<div class="empty">No decision recorded.</div>`;
-  return `<div class="card"><table>
-    <tr><th>When</th><th>Issue</th><th>Decision</th><th>Why</th><th>Undo</th><th>Relied on</th><th>By</th></tr>
-    ${decisions.map(d => `<tr>
-      <td>${fmtTime(d.time)}</td><td>${issueLink(d.issue, d._repo)}</td><td>${esc(d.what)}</td><td>${esc(d.why)}</td>
-      <td>${d.reversible ? esc(d.undo) : "cannot be undone"}</td><td>${esc(d.authorization || "")}</td><td>${esc(d._session)}</td>
-    </tr>`).join("")}
-  </table></div>`;
+  const head = `<tr><th>When</th><th>Issue</th><th>Decision</th><th>Why</th><th>Undo</th><th>Relied on</th><th>By</th></tr>`;
+  const earlier = decisions.slice(RECENT_DECISIONS);
+  return `<div class="card"><table>${head}${decisionRows(decisions.slice(0, RECENT_DECISIONS))}</table>
+    ${earlier.length ? `<details class="row"><summary>${earlier.length} earlier</summary><table>${head}${decisionRows(earlier)}</table></details>` : ""}
+  </div>`;
 }
 
 function renderProblems(data) {
@@ -230,9 +239,14 @@ function renderBoard(items) {
   if (!units.length) return `<div class="empty">No unit in any ledger.</div>`;
   return `<div class="grid board">` + COLUMNS.map(column => {
     const cards = units.filter(u => column.statuses.includes(u.main.status));
+    const isDone = column.cls === "s-done";
+    if (isDone) cards.sort((a, b) => String(b.main.updated).localeCompare(String(a.main.updated)));
+    const shown = isDone ? cards.slice(0, RECENT_DONE) : cards;
+    const earlier = isDone ? cards.slice(RECENT_DONE) : [];
     return `<div class="column">
       <h3 class="${column.cls}"><span>${esc(column.title)}</span><span>${cards.length}</span></h3>
-      ${cards.map(renderCard).join("") || `<div class="empty">None</div>`}
+      ${shown.map(renderCard).join("") || `<div class="empty">None</div>`}
+      ${earlier.length ? `<details><summary>${earlier.length} earlier</summary>${earlier.map(renderCard).join("")}</details>` : ""}
     </div>`;
   }).join("") + `</div>` + renderUnplaced(units);
 }
