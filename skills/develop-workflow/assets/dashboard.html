@@ -56,6 +56,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 12px; color: var(--muted); font-weight: 600; }
 .empty { color: var(--muted); padding: 8px 0; }
+.note { color: var(--muted); margin: -4px 0 10px; }
+a { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -96,6 +98,34 @@ function pill(status) {
   return `<span class="pill ${statusClass(status)}">${esc(status || "no status")}</span>`;
 }
 
+function issueLink(issue, repo, mode) {
+  if (issue === null || issue === undefined || issue === "") return "";
+  if (repo) return `<a href="https://github.com/${esc(repo)}/issues/${esc(issue)}" target="_blank" rel="noopener">#${esc(issue)}</a>`;
+  if (mode === "local") return `<span class="mono" title=".workflow/issues/${esc(issue)}.md">#${esc(issue)}</span>`;
+  return `#${esc(issue)}`;
+}
+
+function prLink(number, repo) {
+  if (number === null || number === undefined) return "";
+  return repo
+    ? `<a href="https://github.com/${esc(repo)}/pull/${esc(number)}" target="_blank" rel="noopener">PR #${esc(number)}</a>`
+    : `PR #${esc(number)}`;
+}
+
+// Every session's for_user and decisions items, each with the session that wrote it.
+function sessionItems(data, field) {
+  const out = [];
+  for (const s of data.sessions) {
+    const info = s.session || {};
+    const list = Array.isArray(info[field]) ? info[field] : [];
+    for (const item of list) {
+      if (item && typeof item === "object") out.push(Object.assign({}, item, { _session: info.session || s.dir, _repo: info.repository || null }));
+    }
+  }
+  out.sort((a, b) => String(b.time).localeCompare(String(a.time)));
+  return out;
+}
+
 function openItems(list) {
   return (Array.isArray(list) ? list : []).filter(item => item && !item.done);
 }
@@ -110,19 +140,17 @@ function collect(data) {
   for (const s of data.sessions) {
     const role = s.session && s.session.role ? s.session.role : "unknown";
     const name = s.session && s.session.session ? s.session.session : s.dir;
+    const repo = s.session && s.session.repository ? s.session.repository : null;
     for (const entry of s.entries) {
       const key = String(entry.issue);
       if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, views: [] });
-      byIssue.get(key).views.push(Object.assign({}, entry, { _session: name, _role: role }));
+      byIssue.get(key).views.push(Object.assign({}, entry, { _session: name, _role: role, _repo: repo }));
     }
   }
   const items = [...byIssue.values()];
   for (const item of items) {
     item.main = item.views.find(v => v._role === "engineer") || item.views[0];
-    item.statuses = [...new Set(item.views.map(v => v.status).filter(Boolean))];
-    // Sessions disagree only when their statuses fall into different columns; "merged" against
-    // "cleaned up" is one session being a step behind, not a disagreement.
-    item.mismatch = new Set(item.statuses.map(s => COLUMNS.findIndex(c => c.statuses.includes(s)))).size > 1;
+    item.repo = (item.views.find(v => v._repo) || {})._repo || null;
     item.kind = item.views.some(v => v.kind === "task") ? "task" : "unit";
     item.name = item.main.name;
   }
@@ -150,45 +178,45 @@ function renderSessions(data) {
   }).join("") + `</div>`;
 }
 
-function renderAttention(data, items) {
-  const lines = [];
-  for (const item of items) {
-    if (item.mismatch) {
-      const views = item.views.map(v => `${esc(v._session)} says ${esc(v.status)}`).join(", ");
-      lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: the sessions disagree on its status: ${views}`);
-    }
-    for (const view of item.views) {
-      if (view.status_inferred) {
-        lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: ${esc(view._session)} only inferred the status "${esc(view.status)}"`);
-      }
-      for (const owed of openItems(view.owed_by_me)) {
-        lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: ${esc(view._session)} owes ${esc(owed.what)}`);
-      }
-      for (const owed of openItems(view.owed_to_me)) {
-        lines.push(`<b>#${esc(item.issue)} ${esc(item.name)}</b>: ${esc(view._session)} is waiting for ${esc(owed.what)}`);
-      }
-    }
-  }
-  for (const s of data.sessions) {
-    for (const problem of s.problems) lines.push(`<span class="mono">${esc(problem)}</span>`);
-  }
-  if (!lines.length) return `<div class="empty">Nothing needs attention.</div>`;
-  return `<div class="card attention"><ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul></div>`;
+function renderAttention(data) {
+  const todo = sessionItems(data, "for_user").filter(i => !i.done);
+  if (!todo.length) return `<div class="empty">Nothing is waiting for you.</div>`;
+  return `<div class="card attention"><ul>${todo.map(i => `<li>${i.issue ? issueLink(i.issue, i._repo) + " " : ""}${esc(i.what)}
+    ${i.recommendation ? `<div class="muted">Recommended: ${esc(i.recommendation)}</div>` : ""}
+    <div class="muted">${esc(i._session)}, ${fmtTime(i.time)}</div></li>`).join("")}</ul></div>`;
+}
+
+function renderDecisions(data) {
+  const decisions = sessionItems(data, "decisions");
+  if (!decisions.length) return `<div class="empty">No decision recorded.</div>`;
+  return `<div class="card"><table>
+    <tr><th>When</th><th>Issue</th><th>Decision</th><th>Why</th><th>Undo</th><th>Relied on</th><th>By</th></tr>
+    ${decisions.map(d => `<tr>
+      <td>${fmtTime(d.time)}</td><td>${issueLink(d.issue, d._repo)}</td><td>${esc(d.what)}</td><td>${esc(d.why)}</td>
+      <td>${d.reversible ? esc(d.undo) : "cannot be undone"}</td><td>${esc(d.authorization || "")}</td><td>${esc(d._session)}</td>
+    </tr>`).join("")}
+  </table></div>`;
+}
+
+function renderProblems(data) {
+  const problems = data.sessions.flatMap(s => s.problems);
+  if (!problems.length) return "";
+  return `<details class="card"><summary>${problems.length} ledger format problem(s), for the sessions to fix</summary>
+    <ul>${problems.map(p => `<li class="mono">${esc(p)}</li>`).join("")}</ul></details>`;
 }
 
 function renderCard(item) {
   const m = item.main;
   const returned = openReturned(m.returned_items);
-  const sessions = item.views.map(v => `${esc(v._session)} ${pill(v.status)}`).join(" ");
   return `<div class="card">
-    <div class="title">#${esc(item.issue)} ${esc(item.name)}</div>
+    <div class="title">${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}</div>
     <div class="row">
       ${m.mode ? `<span class="badge">${esc(m.mode)}</span>` : ""}
       ${m.landing ? `<span class="badge">${esc(m.landing)}</span>` : ""}
-      ${m.task ? `<span class="badge">task #${esc(m.task)}</span>` : ""}
-      ${item.mismatch ? `<span class="badge warn">status mismatch</span>` : ""}
+      ${m.task ? `<span class="badge">task ${issueLink(m.task, item.repo, m.mode)}</span>` : ""}
+      ${m.pull_request ? `<span class="badge">${prLink(m.pull_request, item.repo)}</span>` : ""}
     </div>
-    <div class="row">${sessions}</div>
+    <div class="row">${pill(m.status)} <span class="muted">as recorded by ${esc(m._session)}</span></div>
     ${m.branch ? `<div class="row mono">${esc(m.branch)}${m.tip ? " @ " + esc(String(m.tip).slice(0, 10)) : ""}</div>` : ""}
     ${m.waiting_for ? `<div class="row"><span class="muted">Waiting for</span> ${esc(m.waiting_for)}</div>` : ""}
     ${returned.length ? `<div class="row warn">${returned.length} returned item(s) open: ${returned.map(r => esc(r.name)).join(", ")}</div>` : ""}
@@ -226,9 +254,9 @@ function renderTasks(items) {
       const units = items.filter(i => i.kind === "unit" && String(i.main.task) === String(task.issue));
       const finished = units.filter(u => done.includes(u.main.status)).length;
       return `<tr>
-        <td><b>#${esc(task.issue)} ${esc(task.name)}</b></td>
-        <td>${task.statuses.map(pill).join(" ")}</td>
-        <td>${units.map(u => `#${esc(u.issue)} ${esc(u.name)} ${pill(u.main.status)}`).join("<br>") || `<span class="muted">none recorded</span>`}</td>
+        <td><b>${issueLink(task.issue, task.repo, task.main.mode)} ${esc(task.name)}</b></td>
+        <td>${pill(task.main.status)}</td>
+        <td>${units.map(u => `${issueLink(u.issue, u.repo, u.main.mode)} ${esc(u.name)} ${pill(u.main.status)}`).join("<br>") || `<span class="muted">none recorded</span>`}</td>
         <td>${finished} / ${units.length}</td>
       </tr>`;
     }).join("")}
@@ -241,10 +269,16 @@ function render(data, live) {
   document.getElementById("source").textContent =
     (live ? "Live, reread every 5 seconds. " : "Snapshot. ") + "Read at " + new Date(data.generated).toLocaleString();
   document.getElementById("main").innerHTML = `
-    <h2>Sessions</h2>${renderSessions(data)}
-    <h2>Needs attention</h2>${renderAttention(data, items)}
+    <h2>Needs your decision</h2>
+    <div class="note">What the sessions cannot settle without you: actions set aside for lack of authorization, confirmations they need, and permission rules to add.</div>
+    ${renderAttention(data)}
     <h2>Units</h2>${renderBoard(items)}
-    <h2>Tasks</h2>${renderTasks(items)}`;
+    <h2>Tasks</h2>${renderTasks(items)}
+    <h2>Decisions</h2>
+    <div class="note">What the sessions decided on their own, newest first. They stand unless you object.</div>
+    ${renderDecisions(data)}
+    <h2>Sessions</h2>${renderSessions(data)}
+    ${renderProblems(data)}`;
 }
 
 async function refresh() {

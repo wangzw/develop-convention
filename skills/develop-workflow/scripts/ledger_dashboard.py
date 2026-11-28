@@ -29,7 +29,15 @@ SESSION_FIELDS = {
     "interaction": (str,),
     "interaction_log": (list,),
     "pre_authorizations": (list,),
+    "repository": (str, type(None)),
+    "for_user": (list,),
+    "decisions": (list,),
     "updated": (str,),
+}
+
+ITEM_FIELDS = {
+    "for_user": ("time", "issue", "what", "recommendation", "done"),
+    "decisions": ("time", "issue", "what", "why", "reversible", "undo", "authorization"),
 }
 
 ENTRY_FIELDS = {
@@ -46,6 +54,7 @@ ENTRY_FIELDS = {
     "dispatcher": (str, type(None)),
     "engineer": (str, type(None)),
     "branch": (str, type(None)),
+    "pull_request": (int, type(None)),
     "tip": (str, type(None)),
     "status": (str,),
     "status_inferred": (bool,),
@@ -56,7 +65,10 @@ ENTRY_FIELDS = {
     "updated": (str,),
 }
 
+SCHEMA_VERSION = 2
+
 ALLOWED = {
+    "schema_version": {SCHEMA_VERSION},
     "role": {"architect", "engineer"},
     "interaction": {"interactive", "unattended"},
     "kind": {"task", "unit"},
@@ -90,6 +102,15 @@ def check(obj, fields, where):
     for name in obj:
         if name not in fields:
             problems.append(f"{where}: unknown field `{name}`")
+    for name, keys in ITEM_FIELDS.items():
+        if name in fields and isinstance(obj.get(name), list):
+            for index, item in enumerate(obj[name]):
+                if not isinstance(item, dict):
+                    problems.append(f"{where}: `{name}[{index}]` is not an object")
+                    continue
+                missing = [key for key in keys if key not in item]
+                if missing:
+                    problems.append(f"{where}: `{name}[{index}]` lacks {', '.join(missing)}")
     return problems
 
 

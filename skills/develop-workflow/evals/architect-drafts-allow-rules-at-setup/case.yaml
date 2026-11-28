@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-drafts-allow-rules-at-setup
+expected_outcome: |
+  This is the architect's first task in the project, and the engineer runs on
+  the same machine. Before dispatching, plan.md sets the project up per
+  references/setup.md: it drafts the permission allow rules the workflow's
+  outward commands need, for the project's .claude/settings.local.json, exact
+  enough to paste (pushing main to origin, deleting the engineer's pushed
+  remote branches, the gh issue commands for both roles, creating labels), each
+  narrow (no general git push, no force-push), says what each lets through, and
+  hands them to the user to add. It does not edit any settings file itself.

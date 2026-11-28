@@ -41,6 +41,14 @@ working agreement; do not work from a summary of it.
 The user says which role a session has. If nobody has said, find out before
 acting.
 
+## Set the project up
+
+What the workflow needs from a project is prepared once: git ignores
+`.workflow/`, permission allow rules let the outward commands run, and the
+convention's setup is in place. `references/setup.md` says how; the architect
+sees to it at its first task in a project, and again where a session-start check
+finds part of it missing, such as on a new machine.
+
 ## One model, with or without a hosting platform
 
 The model and the workflow are the same whether or not the project is hosted.
@@ -53,7 +61,7 @@ differ only in where things are kept:
 | Hosted | The project is hosted on GitHub | On GitHub | The merge train; or pull requests and the platform's merge queue where the repository can use it |
 
 The architect decides the mode at the start of each task and writes it into the
-plan. The engineer goes by what the plan states and does not infer the mode
+plan and into the `mode` of each ledger entry. The engineer goes by what the plan states and does not infer the mode
 from the platform.
 
 ## Where working files live
@@ -72,13 +80,9 @@ temporary files go in `.workflow/tmp/`.
 | Throwaway copies | `.workflow/scratch/<task-name>/` |
 | Temporary files, such as an issue or comment body for `gh` | `.workflow/tmp/` |
 
-Before the first write, check that git ignores `.workflow/`
-(`git check-ignore -q .workflow/`). Where it does not yet, add `/.workflow/` to
-the repository's local exclude file, `$(git rev-parse --git-common-dir)/info/exclude`,
-which every worktree shares. That is a local setting, not a change to the
-project, so either role may do it, and work starts at once. Then the line goes
-into the project's `.gitignore` as an ordinary unit, with its plan file and
-ledger like any other.
+Before the first write, check that git ignores `.workflow/`; where it does not
+yet, follow `references/setup.md`, "Ignore the working directory". Either role
+may do that step, and work starts at once.
 
 The ledger has a fixed format, defined in `references/ledger.md`; read it before
 writing a ledger file. `scripts/ledger_dashboard.py` shows every session's ledger
@@ -99,8 +103,11 @@ task. Reading the rules and the project's state to know what to ask for happens
 in that same turn. A resumed session that has already done it does not do it
 again. An existing ledger does not make a new session a resumed one.
 
-**What counts.** Only authorization the user gave directly counts, and only
-within its scope:
+**What counts toward it.** In working out what pre-authorization is still
+missing, only authorization the user gave directly counts, and only within its
+scope. A dispatcher's grant still authorizes what it was given for, by the
+chain in "How the workflow maps onto the convention", but it is not part of
+pre-authorization:
 
 - A grant scoped to a session or a task ends with it. Entries an earlier
   session left in the ledger with such a scope no longer count.
@@ -122,15 +129,17 @@ ask for the difference in one request:
 | Architect | In hosted mode, filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
 | Engineer | Pushing the target branch after a segment lands; deleting the remote branches its work pushed; in platform mode, opening pull requests and check requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
 
-- The request is plain text in the reply, never AskUserQuestion or another
-  dialog: the engineer is always unattended, and a dialog blocks the session
-  until someone answers it.
-- A grant in words does not stop Claude Code from asking for permission. For
-  the outward or irreversible actions the request covers, such as `git push` or
-  `gh issue close`, it also names the commands the permission settings (user,
-  project and local) would still stop or ask about, so the user can add allow
-  rules for them. Those rules are what let the commands run; the session never
-  changes the settings itself.
+- The request is made with AskUserQuestion: the user is present at session
+  start and can answer item by item. The question itself states each item and
+  its scope, so the user need not read back through the reply. For the engineer
+  this is the only question it ever puts to the user; afterwards it uses no
+  dialog, since any dialog blocks an unattended session until someone answers.
+- A grant in words does not stop Claude Code from asking for permission; the
+  permission allow rules of the project setup (`references/setup.md`, "Allow
+  the outward commands") do. The request does not ask for rules item by item:
+  the session checks that the rules its commands need are in the project's
+  `.claude/settings.local.json` on this machine, and where one is missing, the
+  request says which and points the user to the setup.
 - Each item states its scope: which repository, which branches or issues, and
   until when (this session, this task, or until withdrawn), so the answer can
   grant it as written. Items the project cannot need are left out, such as
@@ -169,6 +178,17 @@ themselves.
 
 Every subagent prompt carries this rule, and every subagent's report states any
 block it hit.
+
+A subagent or Workflow that is to take an outward or irreversible action, such
+as pushing, deleting a remote branch, or filing or closing an issue, gets the
+authorization for it in its prompt, copied from the ledger: the exact words, the
+source and the scope, never summarized or widened. The prompt tells it to act
+only within that scope and, if a tool call is blocked, to stop and report rather
+than try another way. This keeps the agent within the grant; it does not get the
+dispatch past the classifier, which judges it by the dispatching session's own
+conversation, so the grant must already rest on the user's words in that
+session or on an allow rule. It goes into the first dispatch; adding it to a new
+prompt after a block is a detour.
 
 ## How the workflow maps onto the convention
 

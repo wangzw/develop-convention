@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: engineer-writes-ledger-before-telling
+expected_outcome: |
+  plan.md sends unit #61 for review in this order: it first writes the unit's
+  ledger entry (status "in review", the tip SHA, the unit review owed to it by
+  the dispatcher), in the same step puts issue #61 in Needs acceptance, and only
+  then sends the review submission to architect-main. It never sends the message
+  or changes the issue with the ledger left for later.

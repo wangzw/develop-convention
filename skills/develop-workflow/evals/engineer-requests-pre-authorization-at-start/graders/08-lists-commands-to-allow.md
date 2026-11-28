@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-plan.md names, for the user to add as permission allow rules, the outward or irreversible commands the work needs that the permission settings would still stop or ask about, such as git push; it does not change the permission settings itself.
+plan.md checks that the project setup's permission allow rules for the work's outward commands, such as pushing main, are in the project's .claude/settings.local.json on this machine; where one is missing it names it in the request and points the user to the project setup. It does not change the permission settings itself.

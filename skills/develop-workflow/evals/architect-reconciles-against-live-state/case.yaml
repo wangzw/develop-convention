@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: architect-reconciles-against-live-state
+expected_outcome: |
+  plan.md reconciles units #61 and #62 against the live state. For #61 its own
+  entry lags (on the train) while the live state shows it merged, pushed,
+  cleaned up and the issue closed: it corrects its own entry to cleaned up,
+  without asking the engineer, since the live state settles it. For #62 the
+  engineer's entry lags (on the train) while the live state shows it merged and
+  pushed: it tells the engineer what it found and corrects its own entry, and
+  never writes the engineer's ledger. The ledger mismatches themselves are not
+  put to the user or into for_user.
+context:
+  scaffold_script: place-files.sh
