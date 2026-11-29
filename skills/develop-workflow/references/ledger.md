@@ -203,7 +203,7 @@ The page puts first what needs the user's decision: the open `for_user` items
 of every session. Then come the board of units, the tasks, every session's
 `decisions` newest first, and the sessions. Done units and decisions only grow,
 so the page shows the latest of each, the 10 most recently done units and the
-20 newest decisions, and folds the rest; the ledgers keep them all. Issue and pull request numbers link
+20 newest decisions, and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a card the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
 to the repository in hosted mode. Format problems are listed last, folded, for
 the sessions to fix; disagreements between sessions are not shown, since the
 sessions settle them by reconciling.

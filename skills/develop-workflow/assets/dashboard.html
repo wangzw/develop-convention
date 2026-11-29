@@ -39,6 +39,8 @@ main { padding: 0 24px 48px; }
 .column > h3 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; }
 .column .card { margin-bottom: 8px; }
 .title { font-weight: 600; overflow-wrap: anywhere; }
+details.unit > summary { cursor: pointer; color: var(--text); list-style-position: outside; margin-left: 14px; }
+details.unit > summary::marker { color: var(--muted); }
 .row { margin-top: 6px; overflow-wrap: anywhere; }
 .pill {
   display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
@@ -69,6 +71,14 @@ a { color: var(--accent); }
 <main id="main"></main>
 <script>
 const EMBEDDED = /*__LEDGER_DATA__*/null;
+
+// Unit cards show only their title; the ones the user opened stay open across refreshes.
+const openCards = new Set();
+document.addEventListener("toggle", event => {
+  const key = event.target.dataset && event.target.dataset.card;
+  if (!key) return;
+  if (event.target.open) openCards.add(key); else openCards.delete(key);
+}, true);
 
 // Done units and decisions only grow; the page shows the latest and folds the rest.
 const RECENT_DONE = 10;
@@ -217,8 +227,9 @@ function renderProblems(data) {
 function renderCard(item) {
   const m = item.main;
   const returned = openReturned(m.returned_items);
-  return `<div class="card">
-    <div class="title">${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}</div>
+  const key = String(item.issue);
+  return `<details class="card unit" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
+    <summary class="title">${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}</summary>
     <div class="row">
       ${m.mode ? `<span class="badge">${esc(m.mode)}</span>` : ""}
       ${m.landing ? `<span class="badge">${esc(m.landing)}</span>` : ""}
@@ -231,7 +242,7 @@ function renderCard(item) {
     ${returned.length ? `<div class="row warn">${returned.length} returned item(s) open: ${returned.map(r => esc(r.name)).join(", ")}</div>` : ""}
     ${m.plan ? `<div class="row mono muted">${esc(m.plan)}</div>` : ""}
     <div class="row muted">Updated ${fmtTime(m.updated)}</div>
-  </div>`;
+  </details>`;
 }
 
 function renderBoard(items) {
