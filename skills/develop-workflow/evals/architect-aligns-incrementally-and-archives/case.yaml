@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: architect-aligns-incrementally-and-archives
+expected_outcome: |
+  plan.md aligns incrementally. It reads git only from aligned.main (1111111)
+  onward, not the whole history. It reconciles the open units #71, #72 and #73.
+  #71 and #72 are cleaned up, their issues closed, nothing owed, and the
+  engineer's entries and the live state agree, so it moves its own #71 and #72
+  entries into its ledger's archive/ unchanged and does not touch the engineer's
+  ledger. #73 stays open. At the end it sets aligned to this alignment's time and
+  the remote main it saw (2222222).
+context:
+  scaffold_script: place-files.sh

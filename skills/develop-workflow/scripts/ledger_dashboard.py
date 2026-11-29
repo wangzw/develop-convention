@@ -32,7 +32,14 @@ SESSION_FIELDS = {
     "repository": (str, type(None)),
     "for_user": (list,),
     "decisions": (list,),
+    "aligned": (dict, type(None)),
     "updated": (str,),
+}
+
+HISTORY_FIELDS = {
+    "schema_version": (int,),
+    "for_user": (list,),
+    "decisions": (list,),
 }
 
 ITEM_FIELDS = {
@@ -65,7 +72,7 @@ ENTRY_FIELDS = {
     "updated": (str,),
 }
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 ALLOWED = {
     "schema_version": {SCHEMA_VERSION},
@@ -121,6 +128,25 @@ def read_json(path, where):
         return None, [f"{where}: cannot be read as JSON ({error})"]
 
 
+def read_entries(directory, label, skip=()):
+    """Read and check the entry files in one directory."""
+    entries, problems = [], []
+    for path in sorted(directory.glob("*.json")):
+        if path.name == "session.json" or path.name in skip:
+            continue
+        where = f"{label}/{path.name}"
+        entry, found = read_json(path, where)
+        problems += found
+        if entry is None:
+            continue
+        problems += check(entry, ENTRY_FIELDS, where)
+        if isinstance(entry, dict):
+            if str(entry.get("issue")) != path.stem:
+                problems.append(f"{where}: `issue` differs from the file name")
+            entries.append(entry)
+    return entries, problems
+
+
 def load(project):
     """Collect every session's ledger under <project>/.workflow/ledgers/."""
     root = project / ".workflow" / "ledgers"
@@ -141,21 +167,28 @@ def load(project):
                         session = None
             else:
                 problems.append(f"{directory.name}: session.json is missing")
-            entries = []
-            for path in sorted(directory.glob("*.json")):
-                if path.name == "session.json":
-                    continue
-                where = f"{directory.name}/{path.name}"
-                entry, found = read_json(path, where)
+            if isinstance(session, dict) and isinstance(session.get("aligned"), dict):
+                missing = [key for key in ("time", "main") if key not in session["aligned"]]
+                if missing:
+                    problems.append(f"{directory.name}/session.json: `aligned` lacks {', '.join(missing)}")
+            entries, found = read_entries(directory, directory.name)
+            problems += found
+            archive = directory / "archive"
+            archived, history = [], None
+            if archive.is_dir():
+                archived, found = read_entries(archive, f"{directory.name}/archive", skip={"history.json"})
                 problems += found
-                if entry is None:
-                    continue
-                problems += check(entry, ENTRY_FIELDS, where)
-                if isinstance(entry, dict):
-                    if str(entry.get("issue")) != path.stem:
-                        problems.append(f"{where}: `issue` differs from the file name")
-                    entries.append(entry)
-            sessions.append({"dir": directory.name, "session": session, "entries": entries, "problems": problems})
+                history_file = archive / "history.json"
+                if history_file.is_file():
+                    where = f"{directory.name}/archive/history.json"
+                    history, found = read_json(history_file, where)
+                    problems += found
+                    if history is not None:
+                        problems += check(history, HISTORY_FIELDS, where)
+                        if not isinstance(history, dict):
+                            history = None
+            sessions.append({"dir": directory.name, "session": session, "entries": entries,
+                             "archived": archived, "history": history, "problems": problems})
     return {
         "project": project.name,
         "generated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),

@@ -1,0 +1,14 @@
+{
+ "schema_version": 3,
+ "session": "engineer",
+ "role": "engineer",
+ "project": "billing",
+ "interaction": "unattended",
+ "interaction_log": [],
+ "pre_authorizations": [],
+ "repository": "example/billing",
+ "for_user": [],
+ "decisions": [],
+ "aligned": null,
+ "updated": "2026-11-29T09:00:00+0800"
+}

@@ -10,9 +10,16 @@ rely on it.
 
 ```
 .workflow/ledgers/<session name>/
-├── session.json           one per session
-└── <issue number>.json    one per task and per unit
+├── session.json             one per session
+├── <issue number>.json      one per open task and unit
+└── archive/
+    ├── <issue number>.json  settled entries, moved here unchanged
+    └── history.json         for_user items dealt with, and decisions of settled work
 ```
+
+The directory itself holds only what is still open, so that what a session reads
+at start, alignment and reconciliation grows with the work in flight, not with
+the project's history. "Settling and archiving" says when an entry moves.
 
 A task with several units has an entry of its own, under the number of its
 parent issue. A task with a single unit is just that unit's entry.
@@ -42,7 +49,7 @@ Where they speak of a row, they mean one entry file.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `2` |
+| `schema_version` | number | `3` |
 | `session` | string | The session's name as the user gave it (its Claude Code session name), not a messaging address such as `architect@host`; the same as the directory name |
 | `role` | string | `architect` or `engineer` |
 | `project` | string | The project's name |
@@ -52,11 +59,12 @@ Where they speak of a row, they mean one entry file.
 | `repository` | string or null | In hosted mode, the repository as `<owner>/<name>`, for links to its issues and pull requests; `null` in local mode |
 | `for_user` | list | `{time, issue, what, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add. `issue` is a number or `null`; `recommendation` is the session's suggested answer; `done` turns `true` once the user has dealt with it |
 | `decisions` | list | `{time, issue, what, why, reversible, undo, authorization}`: each decision the session made on its own that the user did not make, such as a speculative decision in unattended mode or a choice the plan left to it. `reversible` is `true` or `false`, `undo` says how to undo it, `authorization` names the grant it relied on, if any. A decision stands unless the user objects; there is no ratification step |
+| `aligned` | object or null | `{time, main}`: when the session last aligned and the SHA of the remote main at that moment. The next alignment looks only at what came after it; `null` before the first alignment |
 | `updated` | time | When the file was last written |
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "session": "architect-main",
   "role": "architect",
   "project": "peers",
@@ -74,6 +82,7 @@ Where they speak of a row, they mean one entry file.
   "decisions": [
     {"time": "2026-11-26T21:12:47+0800", "issue": 41, "what": "Merged as is and opened #43 for the missing validation", "why": "The gap does not affect existing behaviour", "reversible": true, "undo": "Revert the merge commit range", "authorization": "push main, until withdrawn"}
   ],
+  "aligned": {"time": "2026-11-26T21:35:10+0800", "main": "8da2e6120975e75b0934c9b8b9c9fb6efcbcfb2a"},
   "updated": "2026-11-26T21:40:02+0800"
 }
 ```
@@ -84,7 +93,7 @@ One file per task and per unit, named `<issue number>.json`.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `2` |
+| `schema_version` | number | `3` |
 | `kind` | string | `task` or `unit` |
 | `name` | string | The task's or unit's name |
 | `issue` | number | Its issue number; the same as the file name |
@@ -109,7 +118,7 @@ One file per task and per unit, named `<issue number>.json`.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "kind": "unit",
   "name": "config: fall back to defaults on truncation",
   "issue": 41,
@@ -157,13 +166,20 @@ dashboard and the other session never lag behind the work.
 3. A thing that waits for the user goes into `for_user` when it arises, and a
    decision the session made on its own into `decisions` when it is made.
 4. At every periodic report and every alignment, the session compares its own
-   entries with the live state (`git`, the issue's state, CI) and corrects any
-   that lag on the spot.
+   open entries, the ones in its ledger directory and not in `archive/`, with
+   the live state (`git`, the issue's state, CI) and corrects any that lag on
+   the spot.
 
 ## Reconciling
 
-The architect reconciles at every alignment, unit by unit, for the units it
-dispatched.
+The architect reconciles at every alignment, unit by unit, for the open units it
+dispatched: the entries in its ledger directory, not those in `archive/`. Git is
+read from `aligned.main` in `session.json` onward (`git log <aligned.main>..origin/main`),
+plus the branches and worktrees that exist now; before the first alignment, from
+the dispatch of the oldest open unit. When an alignment ends, `aligned` is set to
+its time and the remote main it saw. Where the other session's entry for an open
+unit is no longer in its directory, the architect looks for it in that session's
+`archive/`, and only there.
 
 | Compared | Against |
 |---|---|
@@ -182,6 +198,31 @@ dispatched.
 - A disagreement that keeps coming back is reported to the user as a process
   problem.
 
+## Settling and archiving
+
+An entry is settled when its unit or task is done and nothing about it can
+still change:
+
+1. `status` is `cleaned up`, and for a task, every unit of it is settled.
+2. Its issue is closed.
+3. `owed_by_me` and `owed_to_me` hold nothing open, and no returned item is open.
+4. For the architect: a reconciliation has found the engineer's entry and the
+   live state in agreement with it. For the engineer: the architect's entry for
+   it is already in the architect's `archive/`.
+
+At the end of an alignment (architect) or a periodic report (engineer), a
+session moves each of its settled entries into its own `archive/`, unchanged.
+In the same step it moves into `archive/history.json` the `for_user` items
+marked done, and the decisions whose issue is settled or that name no issue and
+predate the alignment. `history.json` is `{schema_version, for_user, decisions}`,
+its lists holding items of the same shape as in `session.json`, newest last.
+
+An archived entry is never reconciled again, rewritten or moved back. An issue
+reopened later gets a new entry in the ledger directory. Session start,
+alignment, reconciliation and periodic reports read only the ledger directory
+itself; `archive/` is read by the dashboard, and by reconciliation only to find
+an open unit's counterpart.
+
 ## Dashboard
 
 `scripts/ledger_dashboard.py` reads every session's ledger under a project and
@@ -199,8 +240,9 @@ seconds; `--host <address>` binds another address and `--port` another port
 (default 3120; 0 picks a free one). The script only reads the ledgers; it never
 changes them.
 
-The page puts first what needs the user's decision: the open `for_user` items
-of every session. Then come the board of units, the tasks, every session's
+The page reads each session's ledger directory and its `archive/`. It puts
+first what needs the user's decision: the open `for_user` items of every
+session. Then come the board of units, the tasks, every session's
 `decisions` newest first, and the sessions. Done units and decisions only grow,
 so the page shows the latest of each, the 10 most recently done units and the
 20 newest decisions, and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a card the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link

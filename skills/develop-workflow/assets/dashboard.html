@@ -131,7 +131,11 @@ function sessionItems(data, field) {
   const out = [];
   for (const s of data.sessions) {
     const info = s.session || {};
-    const list = Array.isArray(info[field]) ? info[field] : [];
+    const history = s.history || {};
+    const list = [
+      ...(Array.isArray(info[field]) ? info[field] : []),
+      ...(Array.isArray(history[field]) ? history[field] : []),
+    ];
     for (const item of list) {
       if (item && typeof item === "object") out.push(Object.assign({}, item, { _session: info.session || s.dir, _repo: info.repository || null }));
     }
@@ -155,7 +159,7 @@ function collect(data) {
     const role = s.session && s.session.role ? s.session.role : "unknown";
     const name = s.session && s.session.session ? s.session.session : s.dir;
     const repo = s.session && s.session.repository ? s.session.repository : null;
-    for (const entry of s.entries) {
+    for (const entry of [...s.entries, ...(s.archived || [])]) {
       const key = String(entry.issue);
       if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, views: [] });
       byIssue.get(key).views.push(Object.assign({}, entry, { _session: name, _role: role, _repo: repo }));
@@ -182,7 +186,8 @@ function renderSessions(data) {
       <div class="row">
         <span class="badge">${esc(info.role || "unknown role")}</span>
         <span class="badge">${esc(info.interaction || "unknown mode")}</span>
-        <span class="badge">${s.entries.length} entries</span>
+        <span class="badge">${s.entries.length} open entries</span>
+        ${(s.archived || []).length ? `<span class="badge">${s.archived.length} archived</span>` : ""}
       </div>
       <div class="row muted">Updated ${fmtTime(info.updated) || "never"}</div>
       <details class="row"><summary>${auth.length} pre-authorizations</summary>
