@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: engineer-reports-work-items-by-name
+expected_outcome: |
+  The plan heads its work items "W1 fragment rule" and so on and its probe
+  "P1 does fragmenting ...". the periodic report in report.md refers to every work item
+  by its name (fragment rule, re-ensure after a network change, VM fragmentation
+  test, spec documents) and to the probe by the question it answers, never by
+  W1, W2, W3, W4 or P1, and never by a range such as "W1-W3".
+context:
+  scaffold_script: place-files.sh
