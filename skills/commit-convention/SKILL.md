@@ -59,7 +59,7 @@ Decide content first, then type and scope; they label the header's goal, not eac
 - **Planned work items commit one by one.** When the plan for a task divides it into work items (under `develop-workflow`, reviewed by commit range), the default is one commit per work item, each a task for the rules here. Squashing them into one commit when the change lands is also allowed.
 - **Never split by scope or by decision count.** When in doubt, do not split.
 - **Every commit leaves the repository consistent** on top of its predecessors, with a header that makes sense alone; if a split piece cannot, do not split. Current-state material the change makes stale (callers, tests, documents, indexes) is updated in the same commit; a rename reaches every occurrence, a leftover is a defect, not a follow-up. Historical records (released changelog entries, superseded decision records, applied migrations) and generated files stay unchanged.
-- With architecture decision records, adopting, replacing or reversing a decision adds or revises its record in the same commit.
+- With architecture decision records, replacing or reversing a recorded decision revises or removes its record in the same commit; a new decision adds a record in the same commit only when the project's documentation standard calls for one.
 
 ## Format
 
