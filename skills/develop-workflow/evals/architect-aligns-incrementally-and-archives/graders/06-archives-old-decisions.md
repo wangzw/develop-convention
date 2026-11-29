@@ -1,0 +1,7 @@
+---
+type: llm
+focus: trace
+weight: 1
+---
+
+plan.md moves the decision made at 07:00, before the previous alignment, into archive/history.json even though its task #8 is still open, and keeps the decision made at 08:30 in session.json.

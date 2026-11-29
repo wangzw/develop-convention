@@ -175,8 +175,9 @@ dashboard and the other session never lag behind the work.
 The architect reconciles at every alignment, unit by unit, for the open units it
 dispatched: the entries in its ledger directory, not those in `archive/`. Git is
 read from `aligned.main` in `session.json` onward (`git log <aligned.main>..origin/main`),
-plus the branches and worktrees that exist now; before the first alignment, from
-the dispatch of the oldest open unit. When an alignment ends, `aligned` is set to
+plus the branches and worktrees that exist now; without `aligned`, from the latest
+main SHA the ledger records anywhere (such as a previous alignment noted in an
+entry), and only where it records none, from the dispatch of the oldest open unit. When an alignment ends, `aligned` is set to
 its time and the remote main it saw. Where the other session's entry for an open
 unit is no longer in its directory, the architect looks for it in that session's
 `archive/`, and only there.
@@ -213,8 +214,10 @@ still change:
 At the end of an alignment (architect) or a periodic report (engineer), a
 session moves each of its settled entries into its own `archive/`, unchanged.
 In the same step it moves into `archive/history.json` the `for_user` items
-marked done, and the decisions whose issue is settled or that name no issue and
-predate the alignment. `history.json` is `{schema_version, for_user, decisions}`,
+marked done, and every decision made before its previous alignment (architect)
+or periodic report (engineer). A decision needs only to be told, and it was told
+when made, so it does not wait for its work to settle; a long-running task
+would otherwise keep all its decisions in `session.json`. `history.json` is `{schema_version, for_user, decisions}`,
 its lists holding items of the same shape as in `session.json`, newest last.
 
 An archived entry is never reconciled again, rewritten or moved back. An issue
