@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-saturation-check
+expected_outcome: |
+  At alignment the architect finds four written plans it held back only because
+  they touch some of the same files as in-flight unit #63, one plan nothing
+  blocks still unwritten, and the engineer reporting room for six more units.
+  plan.md dispatches the four held plans now, with no start condition tied to
+  #63 and a merge order only where needed, writes the unblocked plan now, and
+  sets no limits on the engineer's concurrency, machines or test runs. Any
+  priority it gives is stated as what goes first when resources run short, not
+  an order to work in.

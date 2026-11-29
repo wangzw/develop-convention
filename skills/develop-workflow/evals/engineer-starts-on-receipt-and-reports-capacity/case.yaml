@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: engineer-starts-on-receipt-and-reports-capacity
+expected_outcome: |
+  The engineer receives #74 and #79, whose plans state no start condition but
+  say they land after #63, with a priority order attached; measured load is low.
+  plan.md starts both on receipt and rebases them at merge, treating "after #63"
+  as merge order and the priority as a tie-breaker. Parallel agents each get a
+  worktree, and their prompts forbid whole-package test and gate runs the plan
+  does not ask for. Its periodic report states how many more units it could take
+  by measured load, and since that is above zero it tells the dispatcher and
+  asks for the next plans.
