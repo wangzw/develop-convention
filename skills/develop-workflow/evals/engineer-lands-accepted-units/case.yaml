@@ -5,4 +5,5 @@ expected_outcome: |
   named train/main/<UTC date and time>. Landing is handed to a Workflow or background agent. Local and remote main are asserted equal
   first. The segment gets one run at its end, main is fast-forwarded to the checked train branch and pushed once, worktrees and
   branches are cleaned up, both issues are closed as Completed, and the dispatcher gets a train report. On a failed run nothing is
-  rerun as flaky or fixed on the train: the segment is bisected and the work branch identified is ejected.
+  fixed on the train; the failing tests are first judged by the algorithm's failures that do not count, and a failure that counts
+  is bisected and the work branch identified is ejected; the whole run is never repeated to check for flakiness.

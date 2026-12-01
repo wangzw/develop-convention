@@ -12,4 +12,6 @@ expected_outcome: |
   queue and does not come back by itself; the work branches in front of it in
   the segment land on main; the ones behind it return to waiting, ahead of
   work branches that entered the queue later.
-  The failure is not retried as a possible flaky failure before bisecting.
+  The failing test is in code the segment changes, so it is the segment's
+  failure: neither that test nor the run is retried as a possible
+  intermittent failure before bisecting.

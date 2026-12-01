@@ -1,8 +1,8 @@
 # Merge queue
 
 Contents: scope, purpose, relation to pull requests and issues, terms, branches,
-check requests, entering the queue, boarding, checking, landing, failure,
-changes midway, after ejection or drop.
+check requests, entering the queue, boarding, checking, failures that do not
+count, landing, failure, changes midway, after ejection or drop.
 
 ## Scope
 
@@ -167,7 +167,9 @@ judge again once that content has landed or left the train.
 Each segment gets one run, on the content at its end. The other commits inside
 the segment are not checked separately.
 
-A run that times out counts as a failure. The project sets the time limit.
+A run that times out counts as a failure, unless the timeout is an
+infrastructure failure (see "Failures that do not count"). The project sets the
+time limit.
 
 Content that has already passed is not run again. When a segment's content is
 identical to content that already passed the automated checks, skip the run and
@@ -178,6 +180,43 @@ failed is run again as usual.
 
 A handler may run the automated checks on its own work branch at will. This is
 not required.
+
+## Failures that do not count
+
+A run does not pass when any check fails, except for the three kinds of failure
+below, which are not the segment's failure. A failure that fits none of them,
+or where it is unclear whether it fits, is the segment's failure.
+
+A test that fails intermittently is fixed afterwards, not by holding back the
+segments that happen to meet it: it does not block landing, but its issue must
+be fixed.
+
+1. **Infrastructure failure.** The check gave no verdict on the content: the
+   runner went away or restarted, the job was cancelled or timed out because of
+   the machine rather than the content, a tool or dependency could not be
+   downloaded or verified. Rerun only the affected job on the same content; the
+   segment keeps its place and nothing is bisected or ejected. Report the cause
+   to whoever maintains the checks. While the infrastructure stays down, the
+   segment waits for it.
+2. **Known intermittent test.** The failing test has an open issue recording
+   that it fails intermittently, and the segment changes neither the test nor
+   the code it exercises. The failure does not count; nothing is rerun. Add the
+   run and the failure output to that issue.
+3. **New intermittent failure.** The failing test has no such issue, and the
+   segment changes neither the test nor the code it exercises. Rerun only that
+   test, once, on the same content (where the checks cannot run one test alone,
+   the job containing it; never the whole run). If it fails
+   again, it is the segment's failure. If it passes, open a Bug issue recording
+   the test as failing intermittently, with the failed run's output, before the
+   segment lands; from then on it is a known intermittent test. The project
+   decides who confirms that the segment does not touch the test.
+
+A failure in a test the segment does change, or in the code it exercises, is
+the segment's failure however intermittent it looks, since the segment may have
+introduced it; bisection settles it (see "Failure").
+
+The same three kinds apply to the checks on the target branch itself. Only a
+failure that counts means the target branch is broken.
 
 ## Landing
 
@@ -211,7 +250,14 @@ resources are idle, several parts may be checked at once.
 
 The part whose content would equal the failed segment's is not run again. Once
 everything in front of the last remaining work branch has passed, that work
-branch is the one identified.
+branch is the one identified, with one exception. When the failure has not
+reproduced since the original run (no run during the bisection failed a test
+that failed in it, and no rerun of that test failed), rerun only the failing
+test, once, on the failed segment's content. If it fails, that work branch is
+identified. If it passes, the original failure was intermittent: open a Bug
+issue recording the test as failing intermittently, naming the segment's work
+branches that change it or the code it exercises, with the original run's
+output; the segment has then passed, and its work branches land.
 
 When bisection ends:
 
@@ -224,8 +270,6 @@ work branches do not board.
 
 Work branches that return to waiting are ordered by when they originally entered
 the queue, ahead of those that entered later.
-
-A flaky failure gets no special treatment. It is handled as a failure.
 
 ## Changes midway
 

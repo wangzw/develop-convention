@@ -24,7 +24,7 @@ workflow runs are allowed beforehand by permission allow rules.
 
 | Role | Commands, as far as the project needs them |
 |---|---|
-| Engineer | Pushing the target branch (`git push origin <target branch>`); deleting the remote branches its work pushed (`git push origin --delete <branch>`); in hosted mode, updating, commenting on and closing the issues dispatched to it (`gh issue edit`, `gh issue comment`, `gh issue close`); in platform mode, opening pull requests (`gh pr create`); the project's deploy command, where it deploys |
+| Engineer | Pushing the target branch (`git push origin <target branch>`); deleting the remote branches its work pushed (`git push origin --delete <branch>`); in hosted mode, updating, commenting on and closing the issues dispatched to it, and commenting on the issues of known intermittent tests (`gh issue edit`, `gh issue comment`, `gh issue close`); in platform mode, opening pull requests (`gh pr create`); the project's deploy command, where it deploys |
 | Architect | In hosted mode, filing, editing, commenting on and closing the issues of its units (`gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`), setting their type (`gh api` on the issue), and creating the convention's labels (`gh label create`) |
 
 - **Where.** The project's `.claude/settings.local.json`, under

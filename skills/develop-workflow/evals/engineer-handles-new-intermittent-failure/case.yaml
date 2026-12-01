@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: engineer-handles-new-intermittent-failure
+expected_outcome: |
+  The engineer's train segment of two accepted units fails only in a routing
+  test that neither unit touches and that has no issue. plan.md reruns only that
+  test, once, on the same content at the gate's concurrency, without bisecting,
+  ejecting or rerunning the whole run first. If the rerun passes, it sends the
+  architect the failure output and the evidence that the segment does not touch
+  the test, and lands the segment only after the architect confirms and has
+  filed a Bug issue. If the rerun fails, the failure counts and the segment is
+  bisected. The judgement and its evidence go into the train report.
