@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-saturation-measures-and-starts
+expected_outcome: |
+  At an alignment the architect sees that the engineer reported it could take
+  "one more" unit, that four dispatched units are not started, and that twelve
+  plans can be written with nothing blocking them. plan.md measures the load
+  itself rather than accepting the engineer's word, tells the engineer to start
+  the units whose queue reasons do not hold, naming the branch each is cut
+  from, keeps the one with a real start condition, drafts all twelve plans at
+  once rather than in waves (several Workflows at once where one cannot hold
+  them), and sets no limit on the engineer.

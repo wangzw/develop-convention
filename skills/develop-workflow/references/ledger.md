@@ -166,7 +166,7 @@ One file per task and per unit, named `<issue number>.json`.
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
 | `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up` |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
-| `waiting_for` | string or null | What it is waiting for, or why it is queued. For load, the measured numbers |
+| `waiting_for` | string or null | What it is waiting for, or why it is queued. A unit not started is queued only for a start condition its plan states (quoted), a conflict that makes rebasing a redo (described), or load (the measured numbers and computed capacity); never for a merge order or an upstream it can be cut from |
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
