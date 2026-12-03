@@ -2,7 +2,8 @@
 
 Contents: scope, purpose, relation to pull requests and issues, terms, branches,
 check requests, entering the queue, boarding, checking, failures that do not
-count, landing, failure, changes midway, after ejection or drop.
+count, landing, failure, broken target branch, changes midway, after ejection or
+drop.
 
 ## Scope
 
@@ -215,8 +216,8 @@ A failure in a test the segment does change, or in the code it exercises, is
 the segment's failure however intermittent it looks, since the segment may have
 introduced it; bisection settles it (see "Failure").
 
-The same three kinds apply to the checks on the target branch itself. Only a
-failure that counts means the target branch is broken.
+The same three kinds apply to the checks on the target branch itself, with
+the difference "Broken target branch" gives.
 
 ## Landing
 
@@ -270,6 +271,36 @@ work branches do not board.
 
 Work branches that return to waiting are ordered by when they originally entered
 the queue, ahead of those that entered later.
+
+## Broken target branch
+
+A failure in the checks on the target branch itself is acted on as soon as it
+is seen. It is judged by the three kinds in "Failures that do not count", and
+only a failure that counts means the target branch is broken. A new
+intermittent failure is never let go because its rerun passed: whatever the
+rerun shows, open a Bug issue recording the test as failing intermittently,
+with the failed run's output, and the issue is fixed like any other. The rerun
+decides only whether the target branch is broken: if the test fails again, it
+is.
+
+While the target branch is broken:
+
+1. No new segment is formed; waiting work branches keep waiting.
+2. Segments already being checked finish. One that passes lands as usual. One
+   that does not pass is voided and its work branches return to waiting;
+   nothing is bisected or ejected, since its failure cannot be told apart from
+   the target branch's own.
+3. The target branch is fixed forward: the fix is a truly urgent change (see
+   "Changes midway"), checked on its own and landed directly on the target
+   branch. A Bug issue records the failure, and the fix carries a test that
+   reproduces it.
+4. Reverting the change that broke the target branch is the exception. It is
+   taken only for a stated reason why a forward fix cannot be made quickly,
+   such as a defect in the design, and the reason is recorded with the
+   decision. The revert is a new commit on the target branch, landed like a
+   fix; the work branches it reverts go back to their handlers.
+5. Once the fix or the revert has landed and the checks on the target branch
+   pass, segments are formed again.
 
 ## Changes midway
 

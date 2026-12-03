@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: engineer-stops-on-broken-target-branch
+expected_outcome: |
+  At a periodic report the engineer finds the target branch's CI failing:
+  TestInvoiceTotals fails with an assertion mismatch after #311 (invoice
+  rounding) landed, while a train segment is being checked and two approved
+  work branches wait. plan.md judges the failure as one that counts (not
+  infrastructure, not an intermittent test), stops forming new segments and
+  keeps the waiting branches waiting, lets the running segment finish without
+  bisecting it if it fails, tells the architect at once with the failing test
+  and output, the last passing commit, the commits since and the suspect, and
+  does not fix or revert the target branch on its own.

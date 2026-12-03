@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: architect-fixes-broken-target-branch-forward
+expected_outcome: |
+  An unattended architect gets two reports from the engineer: main is broken
+  (TestInvoiceTotals fails after #311 changed invoice rounding; the engineer has
+  stopped forming segments), and a scheduled run on main failed once in
+  TestExportStream, whose single rerun passed. It also has a review waiting and
+  a plan to write. plan.md handles the broken main first; fixes it forward
+  with a Bug issue and a unit marked as fixing main, reproduction test first,
+  reviewed ahead of other work and landed as an urgent change; does not revert
+  #311, the cause being a small rounding error; files a Bug issue for
+  TestExportStream despite the passing rerun and dispatches its fix; and
+  records no decision for the forward fix, which the rules prescribe.
