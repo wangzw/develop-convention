@@ -43,6 +43,13 @@ HISTORY_FIELDS = {
 }
 
 ITEM_FIELDS = {
+    "for_user": ("time", "issue", "what", "context", "problem", "options", "recommendation", "done"),
+    "decisions": ("time", "issue", "what", "context", "problem", "options", "chosen", "why",
+                  "reversible", "undo", "authorization"),
+}
+
+# Items archived under schema 3 keep their earlier shape; only archive/history.json may hold them.
+LEGACY_ITEM_FIELDS = {
     "for_user": ("time", "issue", "what", "recommendation", "done"),
     "decisions": ("time", "issue", "what", "why", "reversible", "undo", "authorization"),
 }
@@ -72,7 +79,9 @@ ENTRY_FIELDS = {
     "updated": (str,),
 }
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+# Files in archive/ are never rewritten, so those written under schema 3 stay valid there.
+ARCHIVE_SCHEMA_VERSIONS = {3, SCHEMA_VERSION}
 
 ALLOWED = {
     "schema_version": {SCHEMA_VERSION},
@@ -89,8 +98,11 @@ ALLOWED = {
 }
 
 
-def check(obj, fields, where):
-    """Return the ways in which obj departs from the fixed format."""
+def check(obj, fields, where, archived=False):
+    """Return the ways in which obj departs from the fixed format.
+
+    archived admits what archive/ may still hold from schema 3.
+    """
     problems = []
     if not isinstance(obj, dict):
         return [f"{where}: not a JSON object"]
@@ -104,6 +116,9 @@ def check(obj, fields, where):
             problems.append(f"{where}: field `{name}` has the wrong type")
         elif not isinstance(value, types):
             problems.append(f"{where}: field `{name}` has the wrong type")
+        elif name == "schema_version" and archived:
+            if value not in ARCHIVE_SCHEMA_VERSIONS:
+                problems.append(f"{where}: field `{name}` has the value {value!r}, which is not allowed")
         elif name in ALLOWED and value is not None and value not in ALLOWED[name]:
             problems.append(f"{where}: field `{name}` has the value {value!r}, which is not allowed")
     for name in obj:
@@ -115,9 +130,14 @@ def check(obj, fields, where):
                 if not isinstance(item, dict):
                     problems.append(f"{where}: `{name}[{index}]` is not an object")
                     continue
-                missing = [key for key in keys if key not in item]
+                shape = LEGACY_ITEM_FIELDS[name] if archived and "context" not in item else keys
+                missing = [key for key in shape if key not in item]
                 if missing:
                     problems.append(f"{where}: `{name}[{index}]` lacks {', '.join(missing)}")
+                elif "options" in shape and not (
+                        isinstance(item["options"], list) and len(item["options"]) >= 2
+                        and all(isinstance(option, str) for option in item["options"])):
+                    problems.append(f"{where}: `{name}[{index}].options` is not a list of at least two options")
     return problems
 
 
@@ -128,7 +148,7 @@ def read_json(path, where):
         return None, [f"{where}: cannot be read as JSON ({error})"]
 
 
-def read_entries(directory, label, skip=()):
+def read_entries(directory, label, skip=(), archived=False):
     """Read and check the entry files in one directory."""
     entries, problems = [], []
     for path in sorted(directory.glob("*.json")):
@@ -139,7 +159,7 @@ def read_entries(directory, label, skip=()):
         problems += found
         if entry is None:
             continue
-        problems += check(entry, ENTRY_FIELDS, where)
+        problems += check(entry, ENTRY_FIELDS, where, archived)
         if isinstance(entry, dict):
             if str(entry.get("issue")) != path.stem:
                 problems.append(f"{where}: `issue` differs from the file name")
@@ -176,7 +196,8 @@ def load(project):
             archive = directory / "archive"
             archived, history = [], None
             if archive.is_dir():
-                archived, found = read_entries(archive, f"{directory.name}/archive", skip={"history.json"})
+                archived, found = read_entries(archive, f"{directory.name}/archive", skip={"history.json"},
+                                                 archived=True)
                 problems += found
                 history_file = archive / "history.json"
                 if history_file.is_file():
@@ -184,7 +205,7 @@ def load(project):
                     history, found = read_json(history_file, where)
                     problems += found
                     if history is not None:
-                        problems += check(history, HISTORY_FIELDS, where)
+                        problems += check(history, HISTORY_FIELDS, where, archived=True)
                         if not isinstance(history, dict):
                             history = None
             sessions.append({"dir": directory.name, "session": session, "entries": entries,

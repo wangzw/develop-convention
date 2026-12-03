@@ -1,5 +1,5 @@
 {
- "schema_version": 2,
+ "schema_version": 4,
  "kind": "unit",
  "name": "log: configurable level",
  "issue": 62,

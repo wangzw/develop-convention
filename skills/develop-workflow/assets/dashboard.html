@@ -52,6 +52,10 @@ details.unit > summary::marker { color: var(--muted); }
 .warn { color: var(--warn); }
 .attention { background: var(--warn-bg); border-color: var(--warn); }
 .attention li { margin: 3px 0; }
+details.item { padding: 6px 0; border-bottom: 1px solid var(--line); }
+details.item:last-child { border-bottom: none; }
+details.item > summary { color: var(--text); }
+details.item ol { margin: 4px 0 0; padding-left: 22px; }
 ul { margin: 6px 0 0; padding-left: 18px; }
 details > summary { cursor: pointer; color: var(--muted); }
 table { width: 100%; border-collapse: collapse; }
@@ -72,7 +76,7 @@ a { color: var(--accent); }
 <script>
 const EMBEDDED = /*__LEDGER_DATA__*/null;
 
-// Unit cards show only their title; the ones the user opened stay open across refreshes.
+// Unit cards, items and decisions show only their title; the ones the user opened stay open across refreshes.
 const openCards = new Set();
 document.addEventListener("toggle", event => {
   const key = event.target.dataset && event.target.dataset.card;
@@ -197,28 +201,49 @@ function renderSessions(data) {
   }).join("") + `</div>`;
 }
 
+function field(label, value) {
+  return value === null || value === undefined || value === "" ? "" : `<div class="row"><span class="muted">${label}:</span> ${esc(value)}</div>`;
+}
+
+function optionList(options) {
+  if (!Array.isArray(options) || !options.length) return "";
+  return `<div class="row"><span class="muted">Options:</span><ol>${options.map(o => `<li>${esc(o)}</li>`).join("")}</ol></div>`;
+}
+
+// An item's details. Items archived under schema 3 have no context, problem or options.
+function itemBody(i, kind) {
+  const parts = [field("Context", i.context), field("Problem", i.problem), optionList(i.options)];
+  if (kind === "for_user") {
+    parts.push(field("Recommended", i.recommendation));
+  } else {
+    parts.push(field("Chosen", i.chosen), field("Why", i.why),
+      field("Undo", i.reversible ? i.undo : "cannot be undone"), field("Relied on", i.authorization));
+  }
+  return parts.join("");
+}
+
+function itemCard(i, kind) {
+  const key = `${kind}:${i._session}:${i.time}:${i.issue}`;
+  return `<details class="item" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
+    <summary>${i.issue ? issueLink(i.issue, i._repo) + " " : ""}<span class="title">${esc(i.what)}</span>
+      <span class="muted">${esc(i._session)}, ${fmtTime(i.time)}</span></summary>
+    ${itemBody(i, kind)}
+  </details>`;
+}
+
 function renderAttention(data) {
   const todo = sessionItems(data, "for_user").filter(i => !i.done);
   if (!todo.length) return `<div class="empty">Nothing is waiting for you.</div>`;
-  return `<div class="card attention"><ul>${todo.map(i => `<li>${i.issue ? issueLink(i.issue, i._repo) + " " : ""}${esc(i.what)}
-    ${i.recommendation ? `<div class="muted">Recommended: ${esc(i.recommendation)}</div>` : ""}
-    <div class="muted">${esc(i._session)}, ${fmtTime(i.time)}</div></li>`).join("")}</ul></div>`;
-}
-
-function decisionRows(list) {
-  return list.map(d => `<tr>
-    <td>${fmtTime(d.time)}</td><td>${issueLink(d.issue, d._repo)}</td><td>${esc(d.what)}</td><td>${esc(d.why)}</td>
-    <td>${d.reversible ? esc(d.undo) : "cannot be undone"}</td><td>${esc(d.authorization || "")}</td><td>${esc(d._session)}</td>
-  </tr>`).join("");
+  return `<div class="card attention">${todo.map(i => itemCard(i, "for_user")).join("")}</div>`;
 }
 
 function renderDecisions(data) {
   const decisions = sessionItems(data, "decisions");
   if (!decisions.length) return `<div class="empty">No decision recorded.</div>`;
-  const head = `<tr><th>When</th><th>Issue</th><th>Decision</th><th>Why</th><th>Undo</th><th>Relied on</th><th>By</th></tr>`;
   const earlier = decisions.slice(RECENT_DECISIONS);
-  return `<div class="card"><table>${head}${decisionRows(decisions.slice(0, RECENT_DECISIONS))}</table>
-    ${earlier.length ? `<details class="row"><summary>${earlier.length} earlier</summary><table>${head}${decisionRows(earlier)}</table></details>` : ""}
+  const key = "decisions:earlier";
+  return `<div class="card">${decisions.slice(0, RECENT_DECISIONS).map(d => itemCard(d, "decisions")).join("")}
+    ${earlier.length ? `<details class="row" data-card="${key}"${openCards.has(key) ? " open" : ""}><summary>${earlier.length} earlier</summary>${earlier.map(d => itemCard(d, "decisions")).join("")}</details>` : ""}
   </div>`;
 }
 
@@ -305,7 +330,7 @@ function render(data, live) {
     <h2>Units</h2>${renderBoard(items)}
     <h2>Tasks</h2>${renderTasks(items)}
     <h2>Decisions</h2>
-    <div class="note">What the sessions decided on their own, newest first. They stand unless you object.</div>
+    <div class="note">Choices the sessions made on their own where the rules left more than one option open, newest first. They stand unless you object.</div>
     ${renderDecisions(data)}
     <h2>Sessions</h2>${renderSessions(data)}
     ${renderProblems(data)}`;

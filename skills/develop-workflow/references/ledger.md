@@ -49,7 +49,7 @@ Where they speak of a row, they mean one entry file.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `3` |
+| `schema_version` | number | `4` |
 | `session` | string | The session's name as the user gave it (its Claude Code session name), not a messaging address such as `architect@host`; the same as the directory name |
 | `role` | string | `architect` or `engineer` |
 | `project` | string | The project's name |
@@ -57,14 +57,14 @@ Where they speak of a row, they mean one entry file.
 | `interaction_log` | list | `{event, time, words}` each time the user puts the session into unattended mode or takes it out: `event` is `entered` or `exited`, `words` the user's exact words. Nothing else goes here; an engineer, always unattended, leaves it empty |
 | `pre_authorizations` | list | `{words, source, scope, time}`: the exact words, where they come from, and what they cover. `source` is `user, in session` for the user's own words, the pre-authorization at session start included; `scope` says until when it holds (this session, this task, or until withdrawn), and a new session removes the entries whose scope has ended; an engineer writes `dispatcher <session name>, in the plan` or `dispatcher <session name>, in an answer` for what its architect granted. Such dispatcher grants are kept here too but are not pre-authorization; they never stand in for the session-start request |
 | `repository` | string or null | In hosted mode, the repository as `<owner>/<name>`, for links to its issues and pull requests; `null` in local mode |
-| `for_user` | list | `{time, issue, what, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add. `issue` is a number or `null`; `recommendation` is the session's suggested answer; `done` turns `true` once the user has dealt with it |
-| `decisions` | list | `{time, issue, what, why, reversible, undo, authorization}`: each decision the session made on its own that the user did not make, such as a speculative decision in unattended mode or a choice the plan left to it. `reversible` is `true` or `false`, `undo` says how to undo it, `authorization` names the grant it relied on, if any. A decision stands unless the user objects; there is no ratification step |
+| `for_user` | list | `{time, issue, what, context, problem, options, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add, written as "Items for the user and decisions" says. `issue` is a number or `null`; `recommendation` is the option the session suggests and why; `done` turns `true` once the user has dealt with it |
+| `decisions` | list | `{time, issue, what, context, problem, options, chosen, why, reversible, undo, authorization}`: each real choice the session made on its own, such as a speculative decision in unattended mode or a choice the plan left to it, recorded and written as "Items for the user and decisions" says. `chosen` is the option taken, `why` why it and not the others; `reversible` is `true` or `false`, `undo` says how to undo it, `authorization` names the grant it relied on, if any. A decision stands unless the user objects; there is no ratification step |
 | `aligned` | object or null | `{time, main}`: when the session last aligned and the SHA of the remote main at that moment. The next alignment looks only at what came after it; `null` before the first alignment |
 | `updated` | time | When the file was last written |
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "session": "architect-main",
   "role": "architect",
   "project": "peers",
@@ -77,15 +77,71 @@ Where they speak of a row, they mean one entry file.
   ],
   "repository": "example/peers",
   "for_user": [
-    {"time": "2026-11-26T21:40:02+0800", "issue": 41, "what": "Deploying after the merge is set aside: no authorization", "recommendation": "Authorize deploying to staging for this task", "done": false}
+    {"time": "2026-11-26T21:40:02+0800", "issue": 41, "what": "Deploy the config truncation fix to staging?",
+     "context": "Unit config: fall back to defaults on truncation (#41) has landed on main. Its plan asks for a check on staging, where truncated config files were first seen.",
+     "problem": "Deploying to staging needs the user's authorization, and none covers it, so the deployment is set aside.",
+     "options": ["Authorize deploying to staging for this task: the check runs at once and closes #41.", "Do not deploy now: #41 stays open until the next scheduled staging deployment, about a week."],
+     "recommendation": "Authorize it for this task: staging is not shared with customers and the deployment can be rolled back.", "done": false}
   ],
   "decisions": [
-    {"time": "2026-11-26T21:12:47+0800", "issue": 41, "what": "Merged as is and opened #43 for the missing validation", "why": "The gap does not affect existing behaviour", "reversible": true, "undo": "Revert the merge commit range", "authorization": "push main, until withdrawn"}
+    {"time": "2026-11-26T21:12:47+0800", "issue": 41, "what": "Landed the truncation fix without the new key validation",
+     "context": "Unit config: fall back to defaults on truncation (#41) passed review. Review found that keys added since 2.3 are not validated, which the design document asks for but the plan did not.",
+     "problem": "The design document asks for something the plan left out; the user could not be asked, the session being unattended.",
+     "options": ["Land the unit as is and open a separate issue for the validation.", "Hold the unit and extend its plan to cover the validation, delaying the fix by a review round."],
+     "chosen": "Land the unit as is and open a separate issue for the validation (#43).",
+     "why": "The missing validation does not affect existing behaviour, while the truncation bug corrupts configs now.",
+     "reversible": true, "undo": "Revert the merge commit range", "authorization": "push main, until withdrawn"}
   ],
   "aligned": {"time": "2026-11-26T21:35:10+0800", "main": "8da2e6120975e75b0934c9b8b9c9fb6efcbcfb2a"},
   "updated": "2026-11-26T21:40:02+0800"
 }
 ```
+
+## Items for the user and decisions
+
+The user reads `for_user` items and decisions without having followed the
+session's work, often days later. Each item stands on its own:
+
+- `what`: one line saying what is asked or what was decided; the dashboard
+  shows it as the item's title.
+- `context`: the task and unit by name and issue number, and what was going on
+  when the question came up, enough for a reader who knows the project but not
+  this session.
+- `problem`: what came up, and why it calls for a choice.
+- `options`: the options that were really open, at least two, each with what
+  follows from taking it. An option no rule allows, or that nobody would take,
+  is not listed.
+- `recommendation` (`for_user`): the option the session suggests, and why.
+- `chosen` and `why` (`decisions`): the option taken, and why it was taken over
+  the others.
+
+Name things in full: tasks, units, tests and files by their names, issues by
+number together with what they are about. No shorthand, finding identifiers or
+returned items' short names that the item does not explain, and nothing that
+points to the conversation ("as discussed", "the above").
+
+A decision is recorded only where at least two options were open and nothing
+had chosen between them already: not this skill or the conventions it builds
+on, the project's rules, the plan, or a ruling by the user or the dispatcher.
+The test is whether every session following the same rules would have done the
+same; if so, it is not a decision. Filing a Bug issue for a suspected defect,
+bisecting a failed train run, rerunning a job after an infrastructure failure
+and asking back about an ambiguity are such actions: they go into the usual
+report and where the work is recorded (the unit's entry, the issue), never into
+`decisions`. Neither does an event, such as a landing, a status change or
+something that went wrong.
+
+### Moving from schema 3
+
+Schema 3 had `{time, issue, what, recommendation, done}` and
+`{time, issue, what, why, reversible, undo, authorization}`. A session that
+finds its `session.json` at schema 3 sets `schema_version` to 4 in it and in its
+open entry files, rewrites every `for_user` item not done and every decision in
+`session.json` in the form above, and removes the decisions that do not meet the
+test above, since they were told when made. Context the ledger, plans, issues
+and messages no longer show is written as unknown, not guessed. Files in
+`archive/` stay as they are; the next write of `history.json` sets its
+`schema_version` to 4 and leaves its earlier items unchanged.
 
 ## Entry files
 
@@ -93,7 +149,7 @@ One file per task and per unit, named `<issue number>.json`.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `3` |
+| `schema_version` | number | `4` |
 | `kind` | string | `task` or `unit` |
 | `name` | string | The task's or unit's name |
 | `issue` | number | Its issue number; the same as the file name |
@@ -118,7 +174,7 @@ One file per task and per unit, named `<issue number>.json`.
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "kind": "unit",
   "name": "config: fall back to defaults on truncation",
   "issue": 41,
@@ -164,7 +220,8 @@ dashboard and the other session never lag behind the work.
 2. What is owed is written when it arises and crossed off when it is done: a
    review asked for, a question back sent, a report still to send.
 3. A thing that waits for the user goes into `for_user` when it arises, and a
-   decision the session made on its own into `decisions` when it is made.
+   decision the session made on its own, as "Items for the user and decisions"
+   defines one, into `decisions` when it is made.
 4. At every periodic report and every alignment, the session compares its own
    open entries, the ones in its ledger directory and not in `archive/`, with
    the live state (`git`, the issue's state, CI) and corrects any that lag on
@@ -218,7 +275,8 @@ marked done, and every decision made before its previous alignment (architect)
 or periodic report (engineer). A decision needs only to be told, and it was told
 when made, so it does not wait for its work to settle; a long-running task
 would otherwise keep all its decisions in `session.json`. `history.json` is `{schema_version, for_user, decisions}`,
-its lists holding items of the same shape as in `session.json`, newest last.
+its lists holding items of the same shape as in `session.json`, newest last
+(items archived under schema 3 keep their earlier shape).
 
 An archived entry is never reconciled again, rewritten or moved back. An issue
 reopened later gets a new entry in the ledger directory. Session start,
@@ -245,8 +303,9 @@ changes them.
 
 The page reads each session's ledger directory and its `archive/`. It puts
 first what needs the user's decision: the open `for_user` items of every
-session. Then come the board of units, the tasks, every session's
-`decisions` newest first, and the sessions. Done units and decisions only grow,
+session, each showing its `what` until opened. Then come the board of units, the tasks, every session's
+`decisions` newest first, each a `what` line that opens to the rest, and the
+sessions. Done units and decisions only grow,
 so the page shows the latest of each, the 10 most recently done units and the
 20 newest decisions, and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a card the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
 to the repository in hosted mode. Format problems are listed last, folded, for
