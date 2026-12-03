@@ -27,6 +27,16 @@ This skill says how each session works. The develop-convention skill defines
 issues, work-branch naming and the merge queue. Read both. Where they differ on
 issues, work branches or landing, the convention prevails.
 
+The target branch, throughout this skill and its references, is the long-lived
+branch that finished work lands on, as the commit-convention skill defines it:
+the repository's default branch (often `main`) unless the project's Commit
+Convention section names another. A unit's plan says where it merges: straight
+into the target branch, or into an integration branch that collects several
+units and then lands on the target branch as one. Integration, work and train
+branches are never target branches. The merge train lands on the target branch,
+and the CI watched for breakage is the target branch's; in commands,
+`<target branch>` stands for its name.
+
 ## Take your role
 
 | You are | Read |

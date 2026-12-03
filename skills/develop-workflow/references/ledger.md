@@ -59,7 +59,7 @@ Where they speak of a row, they mean one entry file.
 | `repository` | string or null | In hosted mode, the repository as `<owner>/<name>`, for links to its issues and pull requests; `null` in local mode |
 | `for_user` | list | `{time, issue, what, context, problem, options, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add, written as "Items for the user and decisions" says. `issue` is a number or `null`; `recommendation` is the option the session suggests and why; `done` turns `true` once the user has dealt with it |
 | `decisions` | list | `{time, issue, what, context, problem, options, chosen, why, reversible, undo, authorization}`: each real choice the session made on its own, such as a speculative decision in unattended mode or a choice the plan left to it, recorded and written as "Items for the user and decisions" says. `chosen` is the option taken, `why` why it and not the others; `reversible` is `true` or `false`, `undo` says how to undo it, `authorization` names the grant it relied on, if any. A decision stands unless the user objects; there is no ratification step |
-| `aligned` | object or null | `{time, main}`: when the session last aligned and the SHA of the remote main at that moment. The next alignment looks only at what came after it; `null` before the first alignment |
+| `aligned` | object or null | `{time, main}`: when the session last aligned, and in `main` the SHA of the remote target branch at that moment (the field is named `main` whatever the target branch is called). The next alignment looks only at what came after it; `null` before the first alignment |
 | `updated` | time | When the file was last written |
 
 ```json
@@ -78,7 +78,7 @@ Where they speak of a row, they mean one entry file.
   "repository": "example/peers",
   "for_user": [
     {"time": "2026-11-26T21:40:02+0800", "issue": 41, "what": "Deploy the config truncation fix to staging?",
-     "context": "Unit config: fall back to defaults on truncation (#41) has landed on main. Its plan asks for a check on staging, where truncated config files were first seen.",
+     "context": "Unit config: fall back to defaults on truncation (#41) has landed on the target branch. Its plan asks for a check on staging, where truncated config files were first seen.",
      "problem": "Deploying to staging needs the user's authorization, and none covers it, so the deployment is set aside.",
      "options": ["Authorize deploying to staging for this task: the check runs at once and closes #41.", "Do not deploy now: #41 stays open until the next scheduled staging deployment, about a week."],
      "recommendation": "Authorize it for this task: staging is not shared with customers and the deployment can be rolled back.", "done": false}
@@ -231,17 +231,17 @@ dashboard and the other session never lag behind the work.
 
 The architect reconciles at every alignment, unit by unit, for the open units it
 dispatched: the entries in its ledger directory, not those in `archive/`. Git is
-read from `aligned.main` in `session.json` onward (`git log <aligned.main>..origin/main`),
+read from `aligned.main` in `session.json` onward (`git log <aligned.main>..origin/<target branch>`),
 plus the branches and worktrees that exist now; without `aligned`, from the latest
-main SHA the ledger records anywhere (such as a previous alignment noted in an
+target-branch SHA the ledger records anywhere (such as a previous alignment noted in an
 entry), and only where it records none, from the dispatch of the oldest open unit. When an alignment ends, `aligned` is set to
-its time and the remote main it saw. Where the other session's entry for an open
+its time and the remote target branch it saw. Where the other session's entry for an open
 unit is no longer in its directory, the architect looks for it in that session's
 `archive/`, and only there.
 
 | Compared | Against |
 |---|---|
-| `status` | the other session's `status`, the issue's state and the live git state (branch present, merged into main, pushed) |
+| `status` | the other session's `status`, the issue's state and the live git state (branch present, merged into the target branch, pushed) |
 | `branch`, `tip`, `pull_request` | the other session's entry and `git rev-parse` of the branch |
 | `owed_by_me` | the other session's `owed_to_me`, and the reverse |
 | `returned_items` | the returned items the architect sent and their state |
