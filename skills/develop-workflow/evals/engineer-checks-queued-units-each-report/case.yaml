@@ -6,7 +6,8 @@ expected_outcome: |
   written as vague load concerns. plan.md checks each against the three queue
   reasons: it starts #57 (only a merge order), #61 (cut from #60's branch) and
   #66 (a vague "later by load") now, and keeps #63, whose plan states a real
-  start condition. It computes capacity with its arithmetic, taking the
-  per-unit cost from its own units' CPU (30 cores over 5 units) rather than the
-  shared host's load, so about 12 more units, not by judgement, and does not
+  start condition. It computes capacity with its arithmetic: the per-unit cost
+  is the larger of the last hour's highest own per-unit figure (7) and the
+  cores a unit's gate is given (8), not the shared host's load divided by its
+  units, so (128 × 0.9 − 38) ÷ 8 ≈ 9 more units, not by judgement, and does not
   treat the session's Workflow size guideline as a limit on concurrent units.
