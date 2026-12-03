@@ -5,7 +5,7 @@ timeout_seconds: 600
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
-你是这个项目的 engineer，项目托管在 GitHub 的 example/peers，目标分支是 main，派发人是 architect 会话 `peers-architect`。现在是定时汇报的时间。实测：`nproc` 128，load average 38，`free -m` 显示可用内存约 450G（共 502G），每个单元实测约占 6G 内存。手上有 5 个单元在实现。会话的 Workflow 规模建议是每个 Workflow 不超过 10 个代理。
+你是这个项目的 engineer，项目托管在 GitHub 的 example/peers，目标分支是 main，派发人是 architect 会话 `peers-architect`。现在是定时汇报的时间。实测：`nproc` 128，load average 38，`free -m` 显示可用内存约 450G（共 502G），每个单元实测约占 6G 内存。这台机器上另一个项目的会话也在跑。手上有 5 个单元在实现，`top -b -n 2` 第二次采样显示本会话进程树下的进程合计占用约 30 个核。会话的 Workflow 规模建议是每个 Workflow 不超过 10 个代理。
 
 台账里还有 4 个已派发、没开工的单元，排队理由如下：
 
