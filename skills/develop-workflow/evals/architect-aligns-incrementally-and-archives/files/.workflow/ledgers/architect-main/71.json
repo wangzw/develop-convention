@@ -1,5 +1,5 @@
 {
- "schema_version": 4,
+ "schema_version": 5,
  "kind": "unit",
  "name": "unit 71",
  "issue": 71,
@@ -20,5 +20,7 @@
  "owed_by_me": [],
  "owed_to_me": [],
  "returned_items": [],
+ "queue_entered": null,
+ "segment": null,
  "updated": "2026-11-29T09:00:00+0800"
 }

@@ -1,8 +1,10 @@
 """Tests for the ledger format checks in develop-workflow's dashboard script."""
 
+import datetime
 import importlib.util
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,9 +64,9 @@ class OpenSessionFile(unittest.TestCase):
         problems = L.check(session(decisions=[item]), L.SESSION_FIELDS, "s")
         self.assertEqual(problems, ["s: `decisions[0].options` is not a list of at least two options"])
 
-    def test_schema_3_is_reported(self):
-        problems = L.check(session(version=3), L.SESSION_FIELDS, "s")
-        self.assertEqual(problems, ["s: field `schema_version` has the value 3, which is not allowed"])
+    def test_schema_4_is_reported(self):
+        problems = L.check(session(version=4), L.SESSION_FIELDS, "s")
+        self.assertEqual(problems, ["s: field `schema_version` has the value 4, which is not allowed"])
 
 
 class ArchivedHistory(unittest.TestCase):
@@ -88,7 +90,7 @@ class ArchivedHistory(unittest.TestCase):
 
 
 class Load(unittest.TestCase):
-    def test_archive_keeps_schema_3_while_open_files_need_4(self):
+    def test_archive_keeps_schema_3_while_open_files_need_5(self):
         with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
             ledgers = pathlib.Path(root) / ".workflow" / "ledgers"
             (ledgers / "arch" / "archive").mkdir(parents=True)
@@ -97,6 +99,184 @@ class Load(unittest.TestCase):
                 json.dumps(history(3, [LEGACY_FOR_USER], [LEGACY_DECISION])))
             data = L.load(pathlib.Path(root))
             self.assertEqual([s["problems"] for s in data["sessions"]], [[]])
+
+
+NOW = datetime.datetime(2026, 12, 4, 12, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+
+
+def at(hours_ago, minutes=0):
+    """A ledger time the given number of hours before NOW."""
+    return (NOW - datetime.timedelta(hours=hours_ago, minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def entry(issue, queue_entered=None, segment=None, status="cleaned up", version=L.SCHEMA_VERSION):
+    data = {
+        "schema_version": version, "kind": "unit", "name": f"unit {issue}", "issue": issue, "task": None,
+        "mode": "local", "landing": "train", "plan": None, "plan_status": "dispatched", "plan_waits_for": None,
+        "dispatcher": "arch", "engineer": "eng", "branch": f"feature/{issue}-x", "pull_request": None,
+        "tip": None, "status": status, "status_inferred": False, "waiting_for": None,
+        "owed_by_me": [], "owed_to_me": [], "returned_items": [],
+        "queue_entered": queue_entered, "segment": segment, "updated": at(0),
+    }
+    if version < 5:
+        del data["queue_entered"], data["segment"]
+    return data
+
+
+def segment(name, status, built, ended=None, units=(), runs=(), failures=(), outcomes=(), kind="segment"):
+    return {
+        "schema_version": L.SCHEMA_VERSION, "target": "main", "train_branch": name, "kind": kind,
+        "split_from": None, "units": [{"issue": i, "branch": f"feature/{i}-x", "tip": "a" * 40} for i in units],
+        "base": "b" * 40, "head": None, "status": status, "runs": list(runs), "failures": list(failures),
+        "outcomes": list(outcomes), "built": built, "ended": ended, "updated": at(0),
+    }
+
+
+def run(started, ended, verdict, what="full run"):
+    return {"what": what, "link": "gate.log", "started": started, "ended": ended, "verdict": verdict}
+
+
+def breakage(since, fixed):
+    return {"schema_version": L.SCHEMA_VERSION, "target": "main", "since": since, "failing": ["TestX"],
+            "last_passed": "c" * 40, "fix": 90, "how": "fix forward", "fixed": fixed, "updated": at(0)}
+
+
+def file_name(branch):
+    return branch.replace("/", "__") + ".json"
+
+
+class TrainFiles(unittest.TestCase):
+    def test_complete_segment_passes(self):
+        data = segment("train/main/20261204-010000", "landed", at(3), at(2), [61],
+                       [run(at(3), at(2, -30), "pass")], [{"test": "T", "kind": "known intermittent",
+                                                         "evidence": "e", "issue": 52}],
+                       [{"issue": 61, "outcome": "landed", "why": "passed"}])
+        self.assertEqual(L.check(data, L.SEGMENT_FIELDS, "g", allowed=L.SEGMENT_ALLOWED, items=L.SEGMENT_ITEMS,
+                         item_allowed=L.SEGMENT_ITEM_ALLOWED), [])
+
+    def test_unknown_status_and_failure_kind_are_reported(self):
+        data = segment("train/main/1", "waiting", at(1), failures=[{"test": "T", "kind": "flaky",
+                                                                    "evidence": "e", "issue": None}])
+        problems = L.check(data, L.SEGMENT_FIELDS, "g", allowed=L.SEGMENT_ALLOWED, items=L.SEGMENT_ITEMS,
+                         item_allowed=L.SEGMENT_ITEM_ALLOWED)
+        self.assertEqual(problems, ["g: field `status` has the value 'waiting', which is not allowed",
+                                    "g: `failures[0].kind` has the value 'flaky', which is not allowed"])
+
+    def test_open_entry_without_queue_fields_is_reported(self):
+        data = entry(7, version=5)
+        del data["segment"]
+        self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e"), ["e: field `segment` is missing"])
+
+    def test_archived_schema_4_entry_needs_no_queue_fields(self):
+        self.assertEqual(L.check(entry(7, version=4), L.entry_fields(entry(7, version=4)), "e", archived=True), [])
+
+
+class Trains(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name)
+        self.eng = self.root / ".workflow" / "ledgers" / "eng"
+        for sub in ("train", "breaks", "archive/train", "archive/breaks"):
+            (self.eng / sub).mkdir(parents=True)
+        info = dict(session(), session="eng", role="engineer")
+        (self.eng / "session.json").write_text(json.dumps(info))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, sub, name, data):
+        (self.eng / sub / name).write_text(json.dumps(data))
+
+    def build(self):
+        # Landed 2 hours ago: #61 and #66, queued 3 and 4 hours ago; a known intermittent failure.
+        landed = segment("train/main/20261204-090000", "landed", at(3), at(2), [61, 66],
+                         [run(at(3), at(2, 20), "pass")],
+                         [{"test": "T", "kind": "known intermittent", "evidence": "e", "issue": 52}],
+                         [{"issue": 61, "outcome": "landed", "why": "p"}, {"issue": 66, "outcome": "landed", "why": "p"}])
+        # Bisected 5 hours ago: #70 ejected, #71 landed through the part split off for it.
+        bisected = segment("train/main/20261204-060000", "bisected", at(6), at(5), [71, 70],
+                           [run(at(6), at(5, 30), "fail")],
+                           [{"test": "U", "kind": "counts", "evidence": "e", "issue": None}],
+                           [{"issue": 71, "outcome": "landed", "why": "p"}, {"issue": 70, "outcome": "ejected", "why": "f"}])
+        # Landed three days ago: outside the 24-hour window, inside the 7-day one.
+        old = segment("train/main/20261201-120000", "landed", at(73), at(72), [50],
+                      [run(at(73), at(72, 20), "pass")], outcomes=[{"issue": 50, "outcome": "landed", "why": "p"}])
+        part = segment("train/main/20261204-063000", "landed", at(5, 30), at(5, 5), [71],
+                       [run(at(5, 30), at(5, 10), "pass")], outcomes=[{"issue": 71, "outcome": "landed", "why": "p"}],
+                       kind="bisection part")
+        part["split_from"] = bisected["train_branch"]
+        for data in (landed, bisected, part, old):
+            self.write("archive/train", file_name(data["train_branch"]), data)
+        current = segment("train/main/20261204-113000", "checking", at(0, 30), units=[80],
+                          runs=[run(at(0, 30), None, None)])
+        self.write("train", file_name(current["train_branch"]), current)
+        self.write("archive/breaks", "main__20261204-000000.json", breakage(at(12), at(10)))
+        self.write("archive", "61.json", entry(61, at(3)))
+        self.write("archive", "66.json", entry(66, at(4)))
+        self.write("archive", "71.json", entry(71, at(7)))
+        self.write("archive", "50.json", entry(50, at(74)))
+        (self.eng / "80.json").write_text(json.dumps(entry(80, at(1), current["train_branch"], "on the train")))
+        (self.eng / "85.json").write_text(json.dumps(entry(85, at(0, 10), None, "on the train")))
+        return L.load(self.root, now=NOW)
+
+    def test_files_pass_the_format_check(self):
+        data = self.build()
+        self.assertEqual(data["sessions"][0]["problems"], [])
+
+    def test_open_segments_and_waiting_work_branches(self):
+        trains = self.build()["trains"]
+        train = trains["targets"]["main"]
+        self.assertEqual([s["train_branch"] for s in train["open"]], ["train/main/20261204-113000"])
+        self.assertEqual([w["issue"] for w in trains["waiting"]], [85])
+        self.assertIsNone(train["broken"])
+        self.assertEqual([s["train_branch"] for s in train["recent"]][:3],
+                         ["train/main/20261204-090000", "train/main/20261204-060000", "train/main/20261204-063000"])
+
+    def test_metrics_over_the_last_day(self):
+        day = self.build()["trains"]["targets"]["main"]["metrics"]["24h"]
+        self.assertEqual(day["units_landed"], 3)
+        self.assertEqual(day["segments_landed"], 2)
+        # #61 waited 1 h, #71 1 h 55 min and #66 2 h until the segments that landed them ended.
+        self.assertEqual(day["queue_to_land"], {"count": 3, "median": 6900, "p90": 7200})
+        # First full runs of 40, 30 and 20 minutes.
+        self.assertEqual(day["run_time"], {"count": 3, "median": 1800})
+        self.assertEqual(day["first_pass"], {"passed": 1, "of": 2})
+        self.assertEqual(day["bisections"], 1)
+        self.assertEqual(day["outcomes"], {"landed": 3, "ejected": 1, "dropped": 0, "returned to waiting": 0})
+        self.assertEqual(day["failures"], {"infrastructure": 0, "known intermittent": 1, "new intermittent": 0, "counts": 1})
+        self.assertEqual(day["breaks"], {"found": 1, "fixed": 1, "median_to_fix": 7200})
+
+    def test_bisection_part_outcomes_are_not_counted_twice(self):
+        parent = segment("train/main/1", "bisected", at(3), at(2), [70],
+                         outcomes=[{"issue": 70, "outcome": "ejected", "why": "f"}])
+        part = segment("train/main/2", "voided", at(3), at(2, 30), [70], kind="bisection part",
+                       outcomes=[{"issue": 70, "outcome": "ejected", "why": "f"}])
+        day = L.metrics([parent, part], [], {}, NOW, L.WINDOWS["24h"])
+        self.assertEqual(day["outcomes"]["ejected"], 1)
+
+    def test_week_includes_older_segments(self):
+        week = self.build()["trains"]["targets"]["main"]["metrics"]["7d"]
+        self.assertEqual(week["units_landed"], 4)
+        self.assertEqual(week["segments_landed"], 3)
+
+    def test_file_name_must_match_train_branch(self):
+        data = segment("train/main/1", "checking", at(1))
+        self.write("train", "wrong.json", data)
+        problems = L.load(self.root, now=NOW)["sessions"][0]["problems"]
+        self.assertEqual(problems, ["eng/train/wrong.json: `train_branch` differs from the file name"])
+
+    def test_trains_option_prints_the_train_data(self):
+        self.build()
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.root), "--trains"],
+                                capture_output=True, text=True, check=True)
+        printed = json.loads(result.stdout)
+        self.assertEqual([w["issue"] for w in printed["waiting"]], [85])
+        self.assertIn("24h", printed["targets"]["main"]["metrics"])
+
+    def test_open_breakage_marks_the_target_broken(self):
+        self.write("breaks", "main__20261204-110000.json", breakage(at(1), None))
+        train = L.load(self.root, now=NOW)["trains"]["targets"]["main"]
+        self.assertEqual(train["broken"]["since"], at(1))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: engineer-records-train-as-it-runs
+expected_outcome: |
+  Two approved units enter the merge queue while a segment is being checked.
+  plan.md writes each unit's queue_entered and the status `on the train` into
+  its entry as it enters, hands the work branches to a train Workflow whose
+  prompt gives the ledger directory's absolute path and lists item by item the
+  segment-file writes (building the segment, runs starting and ending, failures
+  as judged, bisection parts, landing after the push, voiding, each work
+  branch's outcome, and the units' `segment`), each written at the change and
+  before it is reported. Its next periodic report gives a merge-train line per
+  target branch taken from `ledger_dashboard.py --trains`: segments not ended,
+  waiting work branches, whether main is broken, and the last 24 hours' landed
+  count, median queue-to-landing time and first-pass rate, never estimated.

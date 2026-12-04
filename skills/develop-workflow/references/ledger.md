@@ -12,8 +12,12 @@ rely on it.
 .workflow/ledgers/<session name>/
 ├── session.json             one per session
 ├── <issue number>.json      one per open task and unit
+├── train/                   engineer only: one file per segment not yet ended
+├── breaks/                  engineer only: one file per breakage of a target branch not yet fixed
 └── archive/
     ├── <issue number>.json  settled entries, moved here unchanged
+    ├── train/               ended segments
+    ├── breaks/              fixed breakages
     └── history.json         for_user items dealt with, and decisions of settled work
 ```
 
@@ -49,7 +53,7 @@ Where they speak of a row, they mean one entry file.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `4` |
+| `schema_version` | number | `5` |
 | `session` | string | The session's name as the user gave it (its Claude Code session name), not a messaging address such as `architect@host`; the same as the directory name |
 | `role` | string | `architect` or `engineer` |
 | `project` | string | The project's name |
@@ -64,7 +68,7 @@ Where they speak of a row, they mean one entry file.
 
 ```json
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "session": "architect-main",
   "role": "architect",
   "project": "peers",
@@ -131,17 +135,25 @@ report and where the work is recorded (the unit's entry, the issue), never into
 `decisions`. Neither does an event, such as a landing, a status change or
 something that went wrong.
 
-### Moving from schema 3
+### Moving from earlier schemas
+
+A session that finds its `session.json` at schema 4 sets `schema_version` to 5
+in it and in its open entry files, and adds `queue_entered` and `segment` to
+each open entry: for a unit on the train, the time it entered the queue as the
+ledger, train reports or messages show it, else `null`, and the segment that
+holds it now. An engineer with a train running writes in the same step the
+segment files of the segments not yet ended, and a breakage file for a target
+branch broken now, from the live state. Files in `archive/` stay as they are,
+and the next write of `history.json` sets its `schema_version` to 5.
 
 Schema 3 had `{time, issue, what, recommendation, done}` and
 `{time, issue, what, why, reversible, undo, authorization}`. A session that
-finds its `session.json` at schema 3 sets `schema_version` to 4 in it and in its
-open entry files, rewrites every `for_user` item not done and every decision in
-`session.json` in the form above, and removes the decisions that do not meet the
-test above, since they were told when made. Context the ledger, plans, issues
-and messages no longer show is written as unknown, not guessed. Files in
-`archive/` stay as they are; the next write of `history.json` sets its
-`schema_version` to 4 and leaves its earlier items unchanged.
+finds its `session.json` at schema 3 rewrites every `for_user` item not done
+and every decision in `session.json` in the form above, removes the decisions
+that do not meet the test above, since they were told when made, and then moves
+on from schema 4 as the paragraph before says. Context the ledger, plans, issues
+and messages no longer show is written as unknown, not guessed. The earlier
+items in `history.json` stay unchanged.
 
 ## Entry files
 
@@ -149,7 +161,7 @@ One file per task and per unit, named `<issue number>.json`.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `4` |
+| `schema_version` | number | `5` |
 | `kind` | string | `task` or `unit` |
 | `name` | string | The task's or unit's name |
 | `issue` | number | Its issue number; the same as the file name |
@@ -170,11 +182,13 @@ One file per task and per unit, named `<issue number>.json`.
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
+| `queue_entered` | time or null | When the work branch entered the merge queue, or the platform's: set when it enters, kept while it returns to waiting, set again when it enters anew after an ejection or a drop. `null` before it enters, and always in the architect's entries |
+| `segment` | string or null | The train branch of the segment that holds the work branch now; `null` while it waits or is not in the queue. Always `null` in the architect's entries |
 | `updated` | time | When the file was last written |
 
 ```json
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "kind": "unit",
   "name": "config: fall back to defaults on truncation",
   "issue": 41,
@@ -195,9 +209,15 @@ One file per task and per unit, named `<issue number>.json`.
   "owed_by_me": [{"what": "unit review", "done": false}],
   "owed_to_me": [],
   "returned_items": [],
+  "queue_entered": null,
+  "segment": null,
   "updated": "2026-11-26T21:15:03+0800"
 }
 ```
+
+`on the train` holds from entering the merge queue until landing, the time
+spent waiting included; `segment` says whether the work branch is in a segment
+or waiting.
 
 After a "ready to merge" that comes with a minor-item list, `status` stays
 `in review` until the listed items are fixed, and becomes `approved` then.
@@ -205,6 +225,98 @@ After a "ready to merge" that comes with a minor-item list, `status` stays
 Both roles use the same fields, so that the sessions can reconcile entry by
 entry. The dashboard shows one status per unit and no disagreement between
 sessions; the sessions settle those by reconciling.
+
+## Train files
+
+The engineer that runs merge trains also keeps a file for each segment, under
+`train/`, and one for each breakage of a target branch, under `breaks/`. They
+show what the train is doing while it does it, which a train report, written
+when a train ends, cannot; the dashboard draws the train and computes its
+metrics from them. The architect keeps neither.
+
+### Segment files
+
+`train/<train branch>.json`, the train branch's name with each `/` written as
+`__`, such as `train__main__20261204-013005.json`. A part checked during
+bisection and an urgent change each have a train branch, and so a file, of their
+own. Under the platform's merge queue there is one file for each group the
+platform checks, named after the branch it checks, such as
+`gh-readonly-queue/main/pr-81-<sha>` on GitHub.
+
+| Field | Type | Holds |
+|---|---|---|
+| `schema_version` | number | `5` |
+| `target` | string | The target branch |
+| `train_branch` | string | The train branch, or the branch the platform checks |
+| `kind` | string | `segment`, `bisection part`, `urgent change` or `platform` |
+| `split_from` | string or null | For a bisection part, the train branch of the segment it was split from |
+| `units` | list | `{issue, branch, tip}` for each work branch, in stacking order; `tip` is the work branch's tip as it boarded |
+| `base` | string | The SHA the segment starts from |
+| `head` | string or null | The SHA at its end once its work branches are stacked |
+| `status` | string | `checking`, `passed`, `failed`, `bisecting`, `landed`, `bisected` or `voided`, as below |
+| `runs` | list | `{what, link, started, ended, verdict}` for each run and rerun on it: `what` is `full run`, `skipped` where content that already passed is not run again, or names the job or test rerun; `link` is the run's URL or the path of its local log; `verdict` is `pass` or `fail` as judged by the merge queue's "Failures that do not count", `null` until judged |
+| `failures` | list | `{test, kind, evidence, issue}` for each failing test or job as judged: `kind` is `infrastructure`, `known intermittent`, `new intermittent` or `counts`; `evidence` is the basis for the judgement; `issue` is the intermittent test's issue number, or `null` |
+| `outcomes` | list | `{issue, outcome, why}` for each work branch once it leaves the segment: `outcome` is `landed`, `ejected`, `dropped` or `returned to waiting`. A bisected segment gives each of its work branches' final outcome, those landed through its parts included; the metrics count a landing in the segment or part that landed it, and every other outcome in the segment that was bisected, not in its parts |
+| `built` | time | When the segment was built |
+| `ended` | time or null | When it landed, finished bisecting or was voided |
+| `updated` | time | When the file was last written |
+
+| `status` | Means |
+|---|---|
+| `checking` | Its run, or a rerun, is going on |
+| `passed` | It passed and waits for the segments in front of it |
+| `failed` | Its run failed; its failures are being judged, or it waits for the segments in front of it |
+| `bisecting` | Its parts are being checked; their own files show how |
+| `landed` | The target branch was fast-forwarded to it and pushed. It has ended |
+| `bisected` | Bisection ended; `outcomes` says where each work branch went. It has ended |
+| `voided` | It was given up and its work branches returned to waiting. It has ended |
+
+```json
+{
+  "schema_version": 5,
+  "target": "main",
+  "train_branch": "train/main/20261204-013005",
+  "kind": "segment",
+  "split_from": null,
+  "units": [
+    {"issue": 61, "branch": "feature/61-route-table-cache", "tip": "4b1d0e9c2a7f63e815d40c9b7a2e1f0d3c5b6a78"},
+    {"issue": 66, "branch": "fix/66-peer-timeout-retry", "tip": "c0e7a5d3b19f2468ae0b1c3d5e7f9a1b2c3d4e5f"}
+  ],
+  "base": "8da2e6120975e75b0934c9b8b9c9fb6efcbcfb2a",
+  "head": "f3a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7",
+  "status": "landed",
+  "runs": [
+    {"what": "full run", "link": ".workflow/tmp/train-20261204-013005/gate.log", "started": "2026-12-04T09:30:12+0800", "ended": "2026-12-04T09:48:40+0800", "verdict": "pass"}
+  ],
+  "failures": [
+    {"test": "TestPeerReconnect", "kind": "known intermittent", "evidence": "Neither work branch changes the test or the reconnect code", "issue": 52}
+  ],
+  "outcomes": [
+    {"issue": 61, "outcome": "landed", "why": "Segment passed"},
+    {"issue": 66, "outcome": "landed", "why": "Segment passed"}
+  ],
+  "built": "2026-12-04T09:30:05+0800",
+  "ended": "2026-12-04T09:49:31+0800",
+  "updated": "2026-12-04T09:49:31+0800"
+}
+```
+
+### Breakage files
+
+`breaks/<target branch>__<UTC time>.json`, written as a segment file's name
+is, with the time the breakage was found, such as `breaks/main__20261204-021500.json`.
+
+| Field | Type | Holds |
+|---|---|---|
+| `schema_version` | number | `5` |
+| `target` | string | The target branch |
+| `since` | time | When a failure that counts was found on it |
+| `failing` | list | The failing jobs and tests, each a string |
+| `last_passed` | string or null | The last commit of the target branch whose checks passed |
+| `fix` | number or null | The issue of the unit that fixes it, once dispatched |
+| `how` | string or null | `fix forward` or `revert`, once the dispatcher has said |
+| `fixed` | time or null | When the checks on the target branch passed again |
+| `updated` | time | When the file was last written |
 
 ## When to write
 
@@ -222,10 +334,20 @@ dashboard and the other session never lag behind the work.
 3. A thing that waits for the user goes into `for_user` when it arises, and a
    decision the session made on its own, as "Items for the user and decisions"
    defines one, into `decisions` when it is made.
-4. At every periodic report and every alignment, the session compares its own
-   open entries, the ones in its ledger directory and not in `archive/`, with
-   the live state (`git`, the issue's state, CI) and corrects any that lag on
-   the spot.
+4. A segment file is written by whoever runs the train, at each change and
+   before reporting it: building the segment, a run or rerun starting and
+   ending, each failure judged, splitting off a part, landing once the push is
+   done, voiding, and each work branch's outcome. The unit's `segment` changes
+   in the same step. Under the platform's merge queue the engineer writes the
+   files from the platform's state, at each periodic report and whenever it
+   learns of a change. A breakage file is written when a failure on the target
+   branch is found to count, and updated when the fix is dispatched, when it
+   lands and when the checks pass again.
+5. At every periodic report and every alignment, the session compares its own
+   open entries, the ones in its ledger directory and not in `archive/`, and
+   the engineer also its open segment and breakage files, with the live state
+   (`git`, the issue's state, CI, the train's branches and runs) and corrects
+   any that lag on the spot.
 
 ## Reconciling
 
@@ -278,6 +400,10 @@ would otherwise keep all its decisions in `session.json`. `history.json` is `{sc
 its lists holding items of the same shape as in `session.json`, newest last
 (items archived under schema 3 keep their earlier shape).
 
+In the same step the engineer moves each segment file whose segment has ended
+into `archive/train/`, and each breakage file with `fixed` set into
+`archive/breaks/`, unchanged.
+
 An archived entry is never reconciled again, rewritten or moved back. An issue
 reopened later gets a new entry in the ledger directory. Session start,
 alignment, reconciliation and periodic reports read only the ledger directory
@@ -288,27 +414,50 @@ an open unit's counterpart.
 
 `scripts/ledger_dashboard.py` reads every session's ledger under a project and
 shows them on one page. It also checks each file against the format above and
-lists what does not conform.
+lists what does not conform, and computes the merge train's metrics from the
+segment and breakage files.
 
 ```
 python3 <this skill>/scripts/ledger_dashboard.py <project root>
 python3 <this skill>/scripts/ledger_dashboard.py <project root> --serve
+python3 <this skill>/scripts/ledger_dashboard.py <project root> --trains
 ```
 
 The first form writes a snapshot to `<project root>/.workflow/dashboard.html`.
 The second serves a page on `127.0.0.1` that rereads the ledgers every few
 seconds; `--host <address>` binds another address and `--port` another port
-(default 3120; 0 picks a free one). The script only reads the ledgers; it never
+(default 3120; 0 picks a free one). The third prints the merge trains and their
+metrics as JSON, for periodic reports and alignments. The script only reads the ledgers; it never
 changes them.
 
 The page reads each session's ledger directory and its `archive/`. It puts
 first what needs the user's decision: the open `for_user` items of every
-session, each showing its `what` until opened. Then come the board of units, the tasks, every session's
+session, each showing its `what` until opened. Then comes the merge train,
+then the board of units, the tasks, every session's
 `decisions` newest first, each a `what` line that opens to the rest, and the
 sessions. Done units and decisions only grow,
 so the page shows the latest of each, the 10 most recently done units and the
 20 newest decisions, and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a card the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
-to the repository in hosted mode. Format problems are listed last, folded, for
+to the repository in hosted mode. The merge train shows, for each target branch, whether it is broken and since
+when, its segments not yet ended in order, each with its work branches, status
+and how long it has been checked, the work branches waiting and for how long,
+and the segments that ended most recently. A segment opens to its runs,
+failures and outcomes. Next to it stand the metrics, for the last 24 hours and
+the last 7 days, counting segments by when they ended:
+
+- work branches landed, and segments landed;
+- the time from entering the queue to landing, median and 90th percentile, from
+  each landed unit's `queue_entered`;
+- the run time, median of each segment's first full run;
+- the first-pass rate: of the segments, urgent changes and platform groups whose
+  first full run has a verdict, the share that passed;
+- bisections, voided segments, and work branches ejected, dropped and returned
+  to waiting;
+- failing tests and jobs by kind;
+- breakages found, and the median time from `since` to `fixed`.
+
+The metrics come only from the files, so anyone can check them; no session
+writes a metric. Format problems are listed last, folded, for
 the sessions to fix; disagreements between sessions are not shown, since the
 sessions settle them by reconciling.
 

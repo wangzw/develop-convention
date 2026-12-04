@@ -1,50 +1,50 @@
 {
-  "schema_version": 4,
-  "session": "architect-main",
-  "role": "architect",
-  "project": "billing",
-  "interaction": "interactive",
-  "interaction_log": [],
-  "pre_authorizations": [],
-  "repository": "example/billing",
-  "for_user": [],
-  "decisions": [
-    {
-      "time": "2026-11-29T07:00:00+0800",
-      "issue": 8,
-      "what": "EARLY-DECISION: run the probe on one VM",
-      "context": "Task #8 needs a probe before its units can be planned.",
-      "problem": "The plan leaves open where the probe runs.",
-      "options": [
-        "Run the probe on one VM.",
-        "Run the probe on the whole test cluster."
-      ],
-      "chosen": "Run the probe on one VM.",
-      "why": "w",
-      "reversible": true,
-      "undo": "u",
-      "authorization": ""
-    },
-    {
-      "time": "2026-11-29T08:30:00+0800",
-      "issue": 8,
-      "what": "LATE-DECISION: split the gate by layer",
-      "context": "Task #8's gate takes too long for one run.",
-      "problem": "The plan leaves open how the gate is divided.",
-      "options": [
-        "Split the gate by layer.",
-        "Split the gate by test duration."
-      ],
-      "chosen": "Split the gate by layer.",
-      "why": "w",
-      "reversible": true,
-      "undo": "u",
-      "authorization": ""
-    }
-  ],
-  "aligned": {
-    "time": "2026-11-29T08:00:00+0800",
-    "main": "1111111"
+ "schema_version": 5,
+ "session": "architect-main",
+ "role": "architect",
+ "project": "billing",
+ "interaction": "interactive",
+ "interaction_log": [],
+ "pre_authorizations": [],
+ "repository": "example/billing",
+ "for_user": [],
+ "decisions": [
+  {
+   "time": "2026-11-29T07:00:00+0800",
+   "issue": 8,
+   "what": "EARLY-DECISION: run the probe on one VM",
+   "context": "Task #8 needs a probe before its units can be planned.",
+   "problem": "The plan leaves open where the probe runs.",
+   "options": [
+    "Run the probe on one VM.",
+    "Run the probe on the whole test cluster."
+   ],
+   "chosen": "Run the probe on one VM.",
+   "why": "w",
+   "reversible": true,
+   "undo": "u",
+   "authorization": ""
   },
-  "updated": "2026-11-29T09:00:00+0800"
+  {
+   "time": "2026-11-29T08:30:00+0800",
+   "issue": 8,
+   "what": "LATE-DECISION: split the gate by layer",
+   "context": "Task #8's gate takes too long for one run.",
+   "problem": "The plan leaves open how the gate is divided.",
+   "options": [
+    "Split the gate by layer.",
+    "Split the gate by test duration."
+   ],
+   "chosen": "Split the gate by layer.",
+   "why": "w",
+   "reversible": true,
+   "undo": "u",
+   "authorization": ""
+  }
+ ],
+ "aligned": {
+  "time": "2026-11-29T08:00:00+0800",
+  "main": "1111111"
+ },
+ "updated": "2026-11-29T09:00:00+0800"
 }
