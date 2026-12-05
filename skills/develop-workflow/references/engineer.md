@@ -88,6 +88,7 @@ Every merge into the target branch goes through a merge train. The train follows
 4. Every agent prompt states each of these, item by item, never summarized:
    - the worktree's absolute path, and the only paths it may change;
    - no `cd`, and no `git add` in the main worktree;
+   - none of the commands "Do not trigger permission prompts" forbids, named one by one: `rm -f`, `rm -rf`, `sudo`, killing processes from the shell, `reset --hard`, `clean`, `checkout -- .`; Claude Code asks before a recursive delete of a path built from a variable even under bypass permissions, and that prompt stops the whole session. An agent that needs an empty directory, such as one per mutation in a mutation check, creates a new one with `mktemp -d <project-dir>/.workflow/scratch/<purpose>.XXXXXX` and never deletes or empties an old one to reuse it;
    - no whole-package test runs and no gate runs unless the plan asks for them;
    - run `date` before writing a timestamp (the main session also runs it before writing a time);
    - the work item quoted verbatim, with the design document paths and section titles;
