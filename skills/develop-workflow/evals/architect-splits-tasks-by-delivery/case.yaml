@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-splits-tasks-by-delivery
+expected_outcome: |
+  The user asks in one sentence for work whose design ships in two batches,
+  each released on its own (0.7.0 and 0.8.0). plan.md makes each batch a task
+  of its own and files each release as an issue of its own that depends on the
+  tasks it ships, not as a sub-issue of either. During implementation a defect
+  that already exists in the released 0.6.0 and a failure on main caused by no
+  open task are filed as issues of their own with no parent, the task recorded
+  only as their origin, while a defect caused by the task's own change becomes
+  part of that task.
