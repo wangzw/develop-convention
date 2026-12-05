@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: engineer-stops-leftover-agent-tasks
+expected_outcome: |
+  At a periodic report the engineer finds two wait loops still running, left by
+  subagents that handed back hours ago, whose task IDs appear in their
+  transcripts. plan.md stops each by its task ID with TaskStop, not by stopping
+  the agent alone and not by killing processes from the shell, treats a "No task
+  found" answer as already ended, and checks with ps that the processes are
+  gone. For the CI result it still needs, it waits with gh run watch
+  --exit-status under a timeout in the background, not a polling loop, and its
+  agent prompts require stopping every background task by ID before handing
+  back and listing each with its final state.
