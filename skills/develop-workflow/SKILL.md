@@ -174,20 +174,42 @@ A pre-authorization does not lift a block; see the next section.
 ## When a tool call is blocked
 
 When the permission settings, a hook or Claude Code's classifier blocks a tool
-call, that action stops there. Do not reach the same effect another way: no
-other command, API, script, tool, subagent or session. An authorization does not
-lift a block, so neither the architect nor the user's earlier words make a
-detour acceptable. Writing an authorization into a new prompt and dispatching
-again after a block is such a detour too.
+call, that action stops there. Apart from the one exception below, do not reach
+the same effect another way: no other command, API, script, tool, subagent or
+session. An authorization does not lift a block, so neither the architect nor
+the user's earlier words make a detour acceptable. Writing an authorization into
+a new prompt and dispatching again after a block is such a detour too.
+
+The exception needs two things. The block's text itself says the work may be
+done another reasonable way, and the action is read-only, or local and
+reversible within the session's own working area; running the project's own
+builds and tests counts as local. Then it may be done once by an ordinary method
+of a different nature: running in sequence a test run that was blocked in
+parallel, or viewing a file with another read-only tool, such as Read or `head`
+after `sed` was blocked. The classifier's denials nearly all carry that
+sentence, so the sentence alone settles nothing, and neither does the reason the
+block names; the nature of the action decides. The exception never covers:
+
+- running the same command again, as it was or reworded;
+- reaching the same effect through another command, API, script, subagent or
+  session, such as splitting a blocked compound command into its steps, or
+  running a script through `sh` after making it executable was blocked;
+- changing permissions, settings, hooks or instruction files;
+- an outward or irreversible action: pushing, changing an issue or pull request,
+  releasing, deploying, deleting remote branches or data.
+
+These stop. So does an action whose other method is blocked too, and every
+block whose text does not say so.
 
 Report the blocked action, what it was for and the block's text to whoever you
 answer to: a subagent to the session that started it, the engineer to its
 dispatcher, the architect to the user. Carry on with work that does not depend
 on it. Only the user can let it through, by changing the permissions or doing it
-themselves.
+themselves. Work done under the exception is reported the same way, afterwards:
+the blocked call, the block's text verbatim and what was done instead.
 
 Every subagent prompt carries this rule, and every subagent's report states any
-block it hit.
+block it hit, including any done another way.
 
 A subagent or Workflow that is to take an outward or irreversible action, such
 as pushing, deleting a remote branch, or filing or closing an issue, gets the
