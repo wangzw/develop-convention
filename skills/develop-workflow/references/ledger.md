@@ -61,7 +61,7 @@ Where they speak of a row, they mean one entry file.
 | `interaction_log` | list | `{event, time, words}` each time the user puts the session into unattended mode or takes it out: `event` is `entered` or `exited`, `words` the user's exact words. Nothing else goes here; an engineer, always unattended, leaves it empty |
 | `pre_authorizations` | list | `{words, source, scope, time}`: the exact words, where they come from, and what they cover. `source` is `user, in session` for the user's own words, the pre-authorization at session start included; `scope` says until when it holds (this session, this task, or until withdrawn), and a new session removes the entries whose scope has ended; an engineer writes `dispatcher <session name>, in the plan` or `dispatcher <session name>, in an answer` for what its architect granted. Such dispatcher grants are kept here too but are not pre-authorization; they never stand in for the session-start request |
 | `repository` | string or null | In hosted mode, the repository as `<owner>/<name>`, for links to its issues and pull requests; `null` in local mode |
-| `for_user` | list | `{time, issue, what, context, problem, options, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add, written as "Items for the user and decisions" says. `issue` is a number or `null`; `recommendation` is the option the session suggests and why; `done` turns `true` once the user has dealt with it |
+| `for_user` | list | `{time, issue, what, context, problem, options, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add, written as "Items for the user and decisions" says. `issue` is a number, a list of numbers for an item that holds up several units (such as a grouped block, "When a tool call is blocked" in SKILL.md), or `null`; `recommendation` is the option the session suggests and why; `done` turns `true` once the user has dealt with it |
 | `decisions` | list | `{time, issue, what, context, problem, options, chosen, why, reversible, undo, authorization}`: each real choice the session made on its own, such as a speculative decision in unattended mode or a choice the plan left to it, recorded and written as "Items for the user and decisions" says. `chosen` is the option taken, `why` why it and not the others; `reversible` is `true` or `false`, `undo` says how to undo it, `authorization` names the grant it relied on, if any. A decision stands unless the user objects; there is no ratification step |
 | `aligned` | object or null | `{time, main}`: when the session last aligned, and in `main` the SHA of the remote target branch at that moment (the field is named `main` whatever the target branch is called). The next alignment looks only at what came after it; `null` before the first alignment |
 | `updated` | time | When the file was last written |
@@ -178,7 +178,7 @@ One file per task and per unit, named `<issue number>.json`.
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
 | `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up` |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
-| `waiting_for` | string or null | What it is waiting for, or why it is queued. A unit not started is queued only for a start condition its plan states (quoted), a conflict that makes rebasing a redo (described), or load (the measured numbers and computed capacity); never for a merge order or an upstream it can be cut from |
+| `waiting_for` | string or null | What it is waiting for now, or why it is queued, in a sentence or two; rewritten when the wait changes, never appended to, since the history is in git, the issue and the reports. A unit not started is queued only for a start condition its plan states (quoted), a conflict that makes rebasing a redo (described), or load (the measured numbers and computed capacity); never for a merge order or an upstream it can be cut from |
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
@@ -352,7 +352,10 @@ dashboard and the other session never lag behind the work.
    open entries, the ones in its ledger directory and not in `archive/`, and
    the engineer also its open segment and breakage files, with the live state
    (`git`, the issue's state, CI, the train's branches and runs) and corrects
-   any that lag on the spot.
+   any that lag on the spot. It then writes `session.json`, if only its
+   `updated`, even when nothing else changed: a session that writes nothing for
+   three of its periods while it has open work is shown on the dashboard as
+   possibly stuck, held by a prompt or a hung call.
 
 ## Reconciling
 
@@ -445,8 +448,14 @@ metrics as JSON, for periodic reports and alignments. The script only reads the 
 changes them.
 
 The page reads each session's ledger directory and its `archive/`. It puts
-first what needs the user's decision: the open `for_user` items of every
-session, each showing its `what` until opened. Then comes the merge train,
+first what needs the user's decision: any session that may be stuck, having
+written nothing for longer than three of its periods (30 minutes for the
+engineer, 180 for the architect) while it has open work, and the open
+`for_user` items of every session, each showing its `what` until opened. A
+session silent for over a day is taken to be gone and only marked inactive in
+the list of sessions, which shows how long ago each last wrote. A unit that an
+open `for_user` item names is marked as waiting for the user on its card, with
+how long it has waited. Then comes the merge train,
 then the board of units, the tasks, every session's
 `decisions` newest first, each a `what` line that opens to the rest, and the
 sessions. Done units and decisions only grow,
@@ -459,7 +468,6 @@ and the segments that ended most recently. A segment opens to its runs,
 failures and outcomes. Next to it stand the metrics, for the last 24 hours and
 the last 7 days, counting segments by when they ended:
 
-- work branches landed, and segments landed;
 - the time from entering the queue to landing, median and 90th percentile, from
   each landed unit's `queue_entered`;
 - the run time, median of each segment's first full run;
@@ -470,8 +478,9 @@ the last 7 days, counting segments by when they ended:
 - failing tests and jobs by kind;
 - breakages found, and the median time from `since` to `fixed`.
 
-The metrics come only from the files, so anyone can check them; no session
-writes a metric. Format problems are listed last, folded, for
+The counts of work branches and segments landed are in the `--trains` output,
+for the engineer's periodic report, but not on the page. The metrics come only
+from the files, so anyone can check them; no session writes a metric. Format problems are listed last, folded, for
 the sessions to fix; disagreements between sessions are not shown, since the
 sessions settle them by reconciling.
 

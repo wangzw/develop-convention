@@ -161,7 +161,9 @@ not tell urgent work from other work.
 A work branch that conflicts when boarding does not board; the others board as
 usual. If it conflicts with the target branch itself, drop it. If it conflicts
 only with content on the train that has not landed yet, leave it waiting and
-judge again once that content has landed or left the train.
+judge again once that content has landed or left the train. Stacking work
+branches again, after a void or a bisection, is boarding too: a conflict there
+is never resolved on the train either.
 
 ## Checking
 

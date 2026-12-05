@@ -208,8 +208,31 @@ on it. Only the user can let it through, by changing the permissions or doing it
 themselves. Work done under the exception is reported the same way, afterwards:
 the blocked call, the block's text verbatim and what was done instead.
 
-Every subagent prompt carries this rule, and every subagent's report states any
-block it hit, including any done another way.
+In unattended mode a block can wait hours for the user, so the architect
+gathers blocks by kind instead of raising one item per call. Every block of the
+same command (the same subcommand and, where it matters, the same path or
+target) goes into one `for_user` item whose `issue` lists the units it holds
+up, and whose options include a draft allow rule no wider than that command
+(`references/setup.md`, "Allow the outward commands"), so the user settles the
+whole kind at once on return. A later block of the same kind adds its unit to
+that item. The engineer reports each block to its dispatcher as usual.
+
+Every subagent prompt carries this rule in the words below, copied as they
+are, so that no prompt lags behind a change of the rule; every subagent's report
+states any block it hit, including any done another way.
+
+> If a tool call is blocked by the permission settings, a hook or the
+> classifier, that action stops. You may do it once by an ordinary method of a
+> different kind only if the block's text says another reasonable way is
+> allowed and the action is read-only, or local and reversible in your own
+> working area (running the project's builds and tests counts as local): for
+> example, run in sequence a test run that was blocked in parallel, or read a
+> file with Read after `sed` was blocked. Never run the same command again in
+> any form; never reach the same effect through another command, API, script,
+> agent or session; never change permissions, settings, hooks or instruction
+> files; never take an outward or irreversible action another way. In your
+> report, list every block: the blocked call, the block's text verbatim, and
+> what you did instead or that you stopped.
 
 A subagent or Workflow that is to take an outward or irreversible action, such
 as pushing, deleting a remote branch, or filing or closing an issue, gets the

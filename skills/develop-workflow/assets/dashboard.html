@@ -74,7 +74,7 @@ a { color: var(--accent); }
 .car > summary { list-style: none; }
 .car > summary::-webkit-details-marker { display: none; }
 .car[open] { min-width: 320px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .tile { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .tile .value { font-size: 18px; font-weight: 600; }
 .tile .label { font-size: 12px; color: var(--muted); }
@@ -164,6 +164,12 @@ function sessionItems(data, field) {
   return out;
 }
 
+// A for_user or decision item names one issue, several (a grouped block), or none.
+function issuesOf(item) {
+  if (Array.isArray(item.issue)) return item.issue;
+  return item.issue === null || item.issue === undefined ? [] : [item.issue];
+}
+
 function openItems(list) {
   return (Array.isArray(list) ? list : []).filter(item => item && !item.done);
 }
@@ -186,7 +192,9 @@ function collect(data) {
     }
   }
   const items = [...byIssue.values()];
+  const waiting = sessionItems(data, "for_user").filter(i => !i.done);
   for (const item of items) {
+    item.forUser = waiting.filter(i => issuesOf(i).map(String).includes(String(item.issue)));
     item.main = item.views.find(v => v._role === "engineer") || item.views[0];
     item.repo = (item.views.find(v => v._repo) || {})._repo || null;
     item.kind = item.views.some(v => v.kind === "task") ? "task" : "unit";
@@ -272,7 +280,6 @@ function renderMetrics(m) {
   const d = m["24h"], w = m["7d"];
   const kinds = f => `${f["counts"]} / ${f["new intermittent"]} / ${f["known intermittent"]} / ${f["infrastructure"]}`;
   return `<div class="tiles">
-    ${tile("work branches landed (segments)", `${d.units_landed} <span class="muted">(${d.segments_landed})</span>`, `${w.units_landed} (${w.segments_landed})`)}
     ${tile("queue to landing, median / p90", `${fmtDuration(d.queue_to_land.median)} / ${fmtDuration(d.queue_to_land.p90)}`, `${fmtDuration(w.queue_to_land.median)} / ${fmtDuration(w.queue_to_land.p90)}`)}
     ${tile("run time, median", fmtDuration(d.run_time.median), fmtDuration(w.run_time.median))}
     ${tile("first-pass rate", rate(d.first_pass), rate(w.first_pass).replace(/<[^>]+>/g, ""))}
@@ -313,6 +320,13 @@ function renderTrains(data) {
   return cards + `<div class="card">${waitingRow}</div>`;
 }
 
+function activityLine(a) {
+  if (!a || a.quiet_for === null) return `<div class="row muted">Never written</div>`;
+  const text = `Last write ${fmtDuration(a.quiet_for)} ago`;
+  if (a.stale) return `<div class="row warn">${text}: may be stuck</div>`;
+  return `<div class="row muted">${text}${a.inactive ? ", inactive" : ""}</div>`;
+}
+
 function renderSessions(data) {
   if (!data.sessions.length) return `<div class="empty">No ledger found under .workflow/ledgers/.</div>`;
   return `<div class="grid sessions">` + data.sessions.map(s => {
@@ -326,7 +340,7 @@ function renderSessions(data) {
         <span class="badge">${s.entries.length} open entries</span>
         ${(s.archived || []).length ? `<span class="badge">${s.archived.length} archived</span>` : ""}
       </div>
-      <div class="row muted">Updated ${fmtTime(info.updated) || "never"}</div>
+      ${activityLine(s.activity)}
       <details class="row"><summary>${auth.length} pre-authorizations</summary>
         <ul>${auth.map(a => `<li>${esc(a.words)} <span class="muted">(${esc(a.scope)}; ${esc(a.source)})</span></li>`).join("")}</ul>
       </details>
@@ -358,7 +372,7 @@ function itemBody(i, kind) {
 function itemCard(i, kind) {
   const key = `${kind}:${i._session}:${i.time}:${i.issue}`;
   return `<details class="item" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
-    <summary>${i.issue ? issueLink(i.issue, i._repo) + " " : ""}<span class="title">${esc(i.what)}</span>
+    <summary>${issuesOf(i).map(n => issueLink(n, i._repo) + " ").join("")}<span class="title">${esc(i.what)}</span>
       <span class="muted">${esc(i._session)}, ${fmtTime(i.time)}</span></summary>
     ${itemBody(i, kind)}
   </details>`;
@@ -366,8 +380,11 @@ function itemCard(i, kind) {
 
 function renderAttention(data) {
   const todo = sessionItems(data, "for_user").filter(i => !i.done);
-  if (!todo.length) return `<div class="empty">Nothing is waiting for you.</div>`;
-  return `<div class="card attention">${todo.map(i => itemCard(i, "for_user")).join("")}</div>`;
+  const stuck = data.sessions.filter(s => s.activity && s.activity.stale);
+  if (!todo.length && !stuck.length) return `<div class="empty">Nothing is waiting for you.</div>`;
+  const held = stuck.map(s => `<div class="item warn"><span class="title">${esc((s.session && s.session.session) || s.dir)} may be stuck</span>
+    <span class="muted">It has written nothing for ${fmtDuration(s.activity.quiet_for)}, while it writes at least every ${fmtDuration(s.activity.limit / 3)} and has open work: it may be held by a prompt or a hung call.</span></div>`).join("");
+  return `<div class="card attention">${held}${todo.map(i => itemCard(i, "for_user")).join("")}</div>`;
 }
 
 function renderDecisions(data) {
@@ -392,7 +409,7 @@ function renderCard(item) {
   const returned = openReturned(m.returned_items);
   const key = String(item.issue);
   return `<details class="card unit" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
-    <summary class="title">${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}</summary>
+    <summary class="title">${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}${(item.forUser || []).length ? ` <span class="warn">· waiting for you</span>` : ""}</summary>
     <div class="row">
       ${m.mode ? `<span class="badge">${esc(m.mode)}</span>` : ""}
       ${m.landing ? `<span class="badge">${esc(m.landing)}</span>` : ""}
@@ -402,6 +419,7 @@ function renderCard(item) {
     <div class="row">${pill(m.status)} <span class="muted">as recorded by ${esc(m._session)}</span></div>
     ${m.branch ? `<div class="row mono">${esc(m.branch)}${m.tip ? " @ " + esc(String(m.tip).slice(0, 10)) : ""}</div>` : ""}
     ${m.waiting_for ? `<div class="row"><span class="muted">Waiting for</span> ${esc(m.waiting_for)}</div>` : ""}
+    ${(item.forUser || []).map(i => `<div class="row warn">Waiting for you for ${fmtDuration(since(i.time, new Date()))}: ${esc(i.what)}</div>`).join("")}
     ${returned.length ? `<div class="row warn">${returned.length} returned item(s) open: ${returned.map(r => esc(r.name)).join(", ")}</div>` : ""}
     ${m.plan ? `<div class="row mono muted">${esc(m.plan)}</div>` : ""}
     <div class="row muted">Updated ${fmtTime(m.updated)}</div>

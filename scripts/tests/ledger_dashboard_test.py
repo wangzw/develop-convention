@@ -197,6 +197,52 @@ class TrainFiles(unittest.TestCase):
         self.assertEqual(L.check(entry(7, version=4), L.entry_fields(entry(7, version=4)), "e", archived=True), [])
 
 
+class Activity(unittest.TestCase):
+    def info(self, role, updated):
+        return dict(session(), role=role, updated=updated)
+
+    def test_engineer_writing_within_its_limit_is_not_stale(self):
+        found = L.activity(self.info("engineer", at(0, 20)), [dict(entry(7, status="implementing"), updated=at(0, 25))],
+                           [], [], NOW)
+        self.assertEqual((found["quiet_for"], found["stale"], found["inactive"]), (20 * 60, False, False))
+
+    def test_engineer_quiet_past_its_limit_with_open_work_is_stale(self):
+        work = dict(entry(7, status="on the train"), updated=at(0, 40))
+        found = L.activity(self.info("engineer", at(0, 50)), [work], [], [], NOW)
+        self.assertEqual((found["last_write"], found["quiet_for"], found["stale"]), (at(0, 40), 40 * 60, True))
+
+    def test_latest_write_may_be_a_segment_file(self):
+        current = dict(segment("train/main/1", "checking", at(1), units=[7]), updated=at(0, 5))
+        found = L.activity(self.info("engineer", at(1)), [dict(entry(7, status="on the train"), updated=at(1))],
+                           [current], [], NOW)
+        self.assertEqual((found["quiet_for"], found["stale"]), (5 * 60, False))
+
+    def test_architect_has_a_longer_limit(self):
+        found = L.activity(self.info("architect", at(2, 50)), [dict(entry(7, status="in review"), updated=at(2, 50))], [],
+                           [], NOW)
+        self.assertFalse(found["stale"])
+        found = L.activity(self.info("architect", at(3, 10)), [dict(entry(7, status="in review"), updated=at(3, 10))], [], [],
+                           NOW)
+        self.assertTrue(found["stale"])
+
+    def test_session_without_open_work_is_not_stale(self):
+        found = L.activity(self.info("engineer", at(2)), [], [], [], NOW)
+        self.assertEqual((found["stale"], found["inactive"]), (False, False))
+
+    def test_session_quiet_for_over_a_day_is_inactive_not_stale(self):
+        found = L.activity(self.info("engineer", at(30)), [dict(entry(7, status="implementing"), updated=at(30))],
+                           [], [], NOW)
+        self.assertEqual((found["stale"], found["inactive"]), (False, True))
+
+    def test_load_reports_activity_per_session(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
+            ledgers = pathlib.Path(root) / ".workflow" / "ledgers"
+            (ledgers / "arch").mkdir(parents=True)
+            (ledgers / "arch" / "session.json").write_text(json.dumps(dict(session(), updated=at(0, 10))))
+            data = L.load(pathlib.Path(root), NOW)
+            self.assertEqual(data["sessions"][0]["activity"]["quiet_for"], 10 * 60)
+
+
 class Trains(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")

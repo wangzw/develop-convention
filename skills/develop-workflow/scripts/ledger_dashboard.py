@@ -166,6 +166,11 @@ BREAK_ALLOWED = {
 # Windows the train metrics are computed over.
 WINDOWS = {"24h": datetime.timedelta(days=1), "7d": datetime.timedelta(days=7)}
 RECENT_SEGMENTS = 10
+# Silence after which a session with open work is shown as possibly stuck: three of its
+# periods, the engineer's periodic report every 10 minutes and the architect's alignment
+# every 60. Past INACTIVE_AFTER a session is taken to be gone, not stuck.
+STALE_AFTER = {"engineer": datetime.timedelta(minutes=30), "architect": datetime.timedelta(minutes=180)}
+INACTIVE_AFTER = datetime.timedelta(days=1)
 
 
 def entry_fields(entry):
@@ -415,6 +420,30 @@ def trains(sessions, now):
     return {"targets": out, "waiting": waiting}
 
 
+def activity(session, entries, segments, breaks, now):
+    """How long a session has written nothing, and whether that looks like a stuck session.
+
+    A session writes at least at each periodic report (the engineer) or alignment (the
+    architect), so silence past STALE_AFTER while it has open work means it is likely held
+    by a prompt or a hung call. Past INACTIVE_AFTER the session is taken to be gone.
+    """
+    files = [session or {}] + list(entries) + [s for s in segments if not s.get("_archived")] + \
+        [b for b in breaks if not b.get("_archived")]
+    times = [(parse_time(f.get("updated")), f.get("updated")) for f in files if isinstance(f, dict)]
+    times = [t for t in times if t[0] is not None]
+    if not times:
+        return {"last_write": None, "quiet_for": None, "limit": None, "stale": False, "inactive": False}
+    latest, written = max(times, key=lambda t: t[0])
+    quiet = (now - latest).total_seconds()
+    limit = STALE_AFTER.get((session or {}).get("role"))
+    open_work = any(e.get("status") not in ("merged", "cleaned up") for e in entries) or \
+        any(s.get("status") not in ENDED for s in segments if not s.get("_archived"))
+    inactive = quiet > INACTIVE_AFTER.total_seconds()
+    stale = bool(limit) and open_work and not inactive and quiet > limit.total_seconds()
+    return {"last_write": written, "quiet_for": quiet, "limit": limit.total_seconds() if limit else None,
+            "stale": stale, "inactive": inactive}
+
+
 def load(project, now=None):
     """Collect every session's ledger under <project>/.workflow/ledgers/."""
     now = now or datetime.datetime.now().astimezone()
@@ -465,7 +494,8 @@ def load(project, now=None):
                             history = None
             sessions.append({"dir": directory.name, "session": session, "entries": entries,
                              "archived": archived, "history": history, "segments": train["segments"],
-                             "breaks": train["breaks"], "problems": problems})
+                             "breaks": train["breaks"], "problems": problems,
+                             "activity": activity(session, entries, train["segments"], train["breaks"], now)})
     return {
         "project": project.name,
         "generated": now.isoformat(timespec="seconds"),
