@@ -196,23 +196,36 @@ function openReturned(list) {
 }
 
 // One record per issue of each project, holding every session's view of it.
+// The view an item's status is read from: an open entry before an archived one,
+// since an archived entry is never corrected again; among open entries the
+// engineer's; among archived ones the latest written.
+function mainView(views) {
+  const open = views.filter(v => !v._archived);
+  if (open.length) return open.find(v => v._role === "engineer") || open[0];
+  const written = v => (parseTime(v.updated) || new Date(0)).getTime();
+  return views.reduce((latest, v) => written(v) > written(latest) ? v : latest);
+}
+
 function collect(data) {
   const byIssue = new Map();
   for (const s of data.sessions) {
     const role = s.session && s.session.role ? s.session.role : "unknown";
     const name = s.session && s.session.session ? s.session.session : s.dir;
     const repo = s.session && s.session.repository ? s.session.repository : null;
-    for (const entry of [...s.entries, ...(s.archived || [])]) {
-      const key = `${s.project}\n${entry.issue}`;
-      if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, project: s.project, views: [] });
-      byIssue.get(key).views.push(Object.assign({}, entry, { _session: name, _role: role, _repo: repo }));
+    for (const [entries, archived] of [[s.entries, false], [s.archived || [], true]]) {
+      for (const entry of entries) {
+        const key = `${s.project}\n${entry.issue}`;
+        if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, project: s.project, views: [] });
+        byIssue.get(key).views.push(Object.assign({}, entry,
+          { _session: name, _role: role, _repo: repo, _archived: archived }));
+      }
     }
   }
   const items = [...byIssue.values()];
   const waiting = sessionItems(data, "for_user").filter(i => !i.done);
   for (const item of items) {
     item.forUser = waiting.filter(i => i._project === item.project && issuesOf(i).map(String).includes(String(item.issue)));
-    item.main = item.views.find(v => v._role === "engineer") || item.views[0];
+    item.main = mainView(item.views);
     item.repo = (item.views.find(v => v._repo) || {})._repo || projectRepo(data, item.project);
     item.kind = item.views.some(v => v.kind === "task") ? "task" : "unit";
     item.name = item.main.name;

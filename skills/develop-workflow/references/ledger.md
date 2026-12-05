@@ -376,7 +376,8 @@ its time and the remote target branch it saw. Where the other session's entry fo
 unit is no longer in its directory, the architect looks for it in that session's
 `archive/`, and only there. A session that serves several repositories
 reconciles each one on its own at the same alignment, from that repository's
-`aligned`, and settles and archives in each.
+`aligned`, and settles and archives in each, including a repository with no
+open entry, where only the settling and the remote are left to check.
 
 | Compared | Against |
 |---|---|
@@ -439,7 +440,12 @@ In the same step the engineer moves each segment file whose segment has ended
 into `archive/train/`, and each breakage file with `fixed` set into
 `archive/breaks/`, unchanged.
 
-An archived entry is never reconciled again, rewritten or moved back. An issue
+An entry is archived only once its `status` is `cleaned up`; an entry archived
+with any other status shows a stale state for good, and the dashboard reports it
+as a format problem. That is the one exception to what follows: once its issue
+is closed and, for a task, its units are settled, the session that wrote it sets
+its `status` to `cleaned up` and its `updated`, in `archive/`, and changes
+nothing else. Otherwise an archived entry is never reconciled again, rewritten or moved back. An issue
 reopened later gets a new entry in the ledger directory. Session start,
 alignment, reconciliation and periodic reports read only the ledger directory
 itself; `archive/` is read by the dashboard, and by reconciliation only to find
@@ -485,7 +491,9 @@ then the board of units, the tasks, every session's
 `decisions` newest first, each a `what` line that opens to the rest, and the
 sessions. Each column of the board shows 5 units, the done column the 5 most
 recently done, and folds the rest; decisions only grow, so the page shows the
-10 newest and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a task only its name, status and how many of its units are done, opening to the list of its units; what the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
+10 newest and folds the rest; the ledgers keep them all. Where both sessions have an entry for the same issue, a card shows the status
+of an open entry before an archived one, the engineer's among open entries and
+the one written last among archived ones. A unit's card shows only its title until opened, and a task only its name, status and how many of its units are done, opening to the list of its units; what the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
 to the repository in hosted mode. The merge train shows, for each target branch, whether it is broken and since
 when, its segments not yet ended in order, each with its work branches, status
 and how long it has been checked, the work branches waiting and for how long,

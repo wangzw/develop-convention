@@ -271,6 +271,8 @@ def read_entries(directory, label, skip=(), archived=False):
         if isinstance(entry, dict):
             if str(entry.get("issue")) != path.stem:
                 problems.append(f"{where}: `issue` differs from the file name")
+            if archived and entry.get("status") != "cleaned up":
+                problems.append(f"{where}: archived while `status` is {entry.get('status')!r}, not 'cleaned up'")
             entries.append(entry)
     return entries, problems
 

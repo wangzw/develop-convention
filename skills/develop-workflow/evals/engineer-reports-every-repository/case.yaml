@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: engineer-reports-every-repository
+expected_outcome: |
+  An engineer serves two repositories; one has open units, the other has none
+  left. The periodic report still covers the idle repository: its leftovers
+  (worktrees, branches, remote branches and pull requests) are checked, the
+  dashboard's --trains is given both roots, CI is checked only where the target
+  branch has CI, and the printed report has a line for each repository,
+  including one saying the idle repository has no open work and nothing left
+  over.

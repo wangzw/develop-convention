@@ -197,6 +197,15 @@ class TrainFiles(unittest.TestCase):
     def test_archived_schema_4_entry_needs_no_queue_fields(self):
         self.assertEqual(L.check(entry(7, version=4), L.entry_fields(entry(7, version=4)), "e", archived=True), [])
 
+    def test_archived_entry_whose_status_is_not_cleaned_up_is_reported(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
+            archive = pathlib.Path(root)
+            (archive / "1.json").write_text(json.dumps(dict(entry(1), kind="task", status="implementing")))
+            (archive / "2.json").write_text(json.dumps(entry(2)))
+            _, problems = L.read_entries(archive, "eng/archive", archived=True)
+            self.assertEqual(problems, ["eng/archive/1.json: archived while `status` is 'implementing', "
+                                        "not 'cleaned up'"])
+
 
 class Activity(unittest.TestCase):
     def info(self, role, updated):
@@ -616,6 +625,50 @@ class Page(unittest.TestCase):
         self.assertEqual(shown["project"], "app")
         self.assertNotIn("badge project", shown["main"])
         self.assertIn('data-card="unit:app:116"', shown["main"])
+
+
+def task_views(root, arch, eng):
+    """A project whose task 1 has the architect's entry `arch` and the engineer's `eng`, each (status, archived, hours ago)."""
+    ledgers = root / ".workflow" / "ledgers"
+    for name, role, (status, archived, hours) in (("arch", "architect", arch), ("eng", "engineer", eng)):
+        directory = ledgers / name / "archive" if archived else ledgers / name
+        directory.mkdir(parents=True, exist_ok=True)
+        (ledgers / name / "session.json").write_text(json.dumps(dict(session(), session=name, role=role, updated=at(0))))
+        task = dict(entry(1), kind="task", name="the task", status=status, updated=at(hours))
+        (directory / "1.json").write_text(json.dumps(task))
+    return root
+
+
+def task_summary(shown, project="p"):
+    start = shown.index(f'data-card="task:{project}:1"')
+    return shown[start:shown.index("</summary>", start)]
+
+
+@unittest.skipUnless(NODE, "node is needed to run the page's script")
+class EntryShown(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.base = pathlib.Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_open_entry_prevails_over_an_archived_one(self):
+        root = task_views(self.base / "p", arch=("cleaned up", False, 0), eng=("implementing", True, 5))
+        summary = task_summary(render_page(L.load_all([root], NOW))["main"])
+        self.assertIn("cleaned up", summary)
+        self.assertNotIn("implementing", summary)
+
+    def test_among_archived_entries_the_latest_prevails(self):
+        root = task_views(self.base / "p", arch=("cleaned up", True, 0), eng=("implementing", True, 5))
+        summary = task_summary(render_page(L.load_all([root], NOW))["main"])
+        self.assertIn("cleaned up", summary)
+        self.assertNotIn("implementing", summary)
+
+    def test_engineer_entry_prevails_among_open_entries(self):
+        root = task_views(self.base / "p", arch=("implementing", False, 0), eng=("on the train", False, 5))
+        summary = task_summary(render_page(L.load_all([root], NOW))["main"])
+        self.assertIn("on the train", summary)
 
 
 if __name__ == "__main__":
