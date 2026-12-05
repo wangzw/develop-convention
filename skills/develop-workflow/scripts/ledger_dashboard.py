@@ -171,6 +171,8 @@ RECENT_SEGMENTS = 10
 # every 60. Past INACTIVE_AFTER a session is taken to be gone, not stuck.
 STALE_AFTER = {"engineer": datetime.timedelta(minutes=30), "architect": datetime.timedelta(minutes=180)}
 INACTIVE_AFTER = datetime.timedelta(days=1)
+# A written time later than the reading by more than this is reported, and never taken as a write.
+CLOCK_SKEW = datetime.timedelta(minutes=5)
 
 
 def entry_fields(entry):
@@ -430,11 +432,11 @@ def activity(session, entries, segments, breaks, now):
     files = [session or {}] + list(entries) + [s for s in segments if not s.get("_archived")] + \
         [b for b in breaks if not b.get("_archived")]
     times = [(parse_time(f.get("updated")), f.get("updated")) for f in files if isinstance(f, dict)]
-    times = [t for t in times if t[0] is not None]
+    times = [t for t in times if t[0] is not None and t[0] <= now + CLOCK_SKEW]
     if not times:
         return {"last_write": None, "quiet_for": None, "limit": None, "stale": False, "inactive": False}
     latest, written = max(times, key=lambda t: t[0])
-    quiet = (now - latest).total_seconds()
+    quiet = max(0.0, (now - latest).total_seconds())
     limit = STALE_AFTER.get((session or {}).get("role"))
     open_work = any(e.get("status") not in ("merged", "cleaned up") for e in entries) or \
         any(s.get("status") not in ENDED for s in segments if not s.get("_archived"))
@@ -442,6 +444,23 @@ def activity(session, entries, segments, breaks, now):
     stale = bool(limit) and open_work and not inactive and quiet > limit.total_seconds()
     return {"last_write": written, "quiet_for": quiet, "limit": limit.total_seconds() if limit else None,
             "stale": stale, "inactive": inactive}
+
+
+def future_times(label, session, entries, segments, breaks, now):
+    """Report each open file whose `updated` lies ahead of the reading by more than CLOCK_SKEW."""
+    files = [("session.json", session)] + [(f"{e.get('issue')}.json", e) for e in entries]
+    files += [(f"train/{file_stem(str(s.get('train_branch')))}.json", s) for s in segments if not s.get("_archived")]
+    files += [(f"breaks/ file for {b.get('target')} since {b.get('since')}", b) for b in breaks if not b.get("_archived")]
+    problems = []
+    for name, data in files:
+        if not isinstance(data, dict):
+            continue
+        written = parse_time(data.get("updated"))
+        if written is not None and written - now > CLOCK_SKEW:
+            minutes = round((written - now).total_seconds() / 60)
+            problems.append(f"{label}/{name}: `updated` {data.get('updated')} is {minutes} minutes after the time "
+                            "the ledgers were read; write times from `date`")
+    return problems
 
 
 def load(project, now=None):
@@ -492,6 +511,7 @@ def load(project, now=None):
                         problems += check(history, HISTORY_FIELDS, where, archived=True)
                         if not isinstance(history, dict):
                             history = None
+            problems += future_times(directory.name, session, entries, train["segments"], train["breaks"], now)
             sessions.append({"dir": directory.name, "session": session, "entries": entries,
                              "archived": archived, "history": history, "segments": train["segments"],
                              "breaks": train["breaks"], "problems": problems,

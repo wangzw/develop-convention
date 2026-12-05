@@ -234,6 +234,22 @@ class Activity(unittest.TestCase):
                            [], [], NOW)
         self.assertEqual((found["stale"], found["inactive"]), (False, True))
 
+    def test_time_in_the_future_is_not_taken_as_the_last_write(self):
+        work = dict(entry(7, status="implementing"), updated=at(0, 40))
+        found = L.activity(self.info("engineer", at(-1)), [work], [], [], NOW)
+        self.assertEqual((found["last_write"], found["quiet_for"], found["stale"]), (at(0, 40), 40 * 60, True))
+
+    def test_load_reports_a_time_in_the_future(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
+            ledgers = pathlib.Path(root) / ".workflow" / "ledgers"
+            (ledgers / "arch").mkdir(parents=True)
+            (ledgers / "arch" / "session.json").write_text(json.dumps(dict(session(), updated=at(-1, -10))))
+            (ledgers / "arch" / "7.json").write_text(json.dumps(dict(entry(7, status="in review"), updated=at(0, -2))))
+            data = L.load(pathlib.Path(root), NOW)
+            self.assertEqual(data["sessions"][0]["problems"],
+                             [f"arch/session.json: `updated` {at(-1, -10)} is 70 minutes after the time the ledgers "
+                              "were read; write times from `date`"])
+
     def test_load_reports_activity_per_session(self):
         with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
             ledgers = pathlib.Path(root) / ".workflow" / "ledgers"

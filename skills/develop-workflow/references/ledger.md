@@ -39,7 +39,9 @@ Where they speak of a row, they mean one entry file.
 3. Enumerated values are written exactly as listed, in lowercase.
 4. A time is the output of `date +%Y-%m-%dT%H:%M:%S%z`, for example
    `2026-11-26T22:31:05+0800`. Run `date` for every time you write; never
-   calculate one.
+   calculate or estimate one. The dashboard reports an `updated` more than 5
+   minutes later than the moment it reads the ledgers, and does not count it as
+   a write.
 5. Write a file whole each time you change it, and set `updated`.
 6. A session writes only its own directory. It reads other sessions' ledgers
    and never writes there.
