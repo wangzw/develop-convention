@@ -92,7 +92,7 @@ a { color: var(--accent); }
 <script>
 const EMBEDDED = /*__LEDGER_DATA__*/null;
 
-// Unit cards, items and decisions show only their title; the ones the user opened stay open across refreshes.
+// Unit cards, tasks, items and decisions show only their title; the ones the user opened stay open across refreshes.
 const openCards = new Set();
 document.addEventListener("toggle", event => {
   const key = event.target.dataset && event.target.dataset.card;
@@ -100,8 +100,9 @@ document.addEventListener("toggle", event => {
   if (event.target.open) openCards.add(key); else openCards.delete(key);
 }, true);
 
-// Done units and decisions only grow; the page shows the latest and folds the rest.
-const RECENT_DONE = 10;
+// Each column of units shows its first few, done units the latest, and folds the rest; decisions only grow,
+// so the page shows the latest and folds the rest.
+const SHOWN_UNITS = 5;
 const RECENT_DECISIONS = 20;
 
 const COLUMNS = [
@@ -433,12 +434,12 @@ function renderBoard(items) {
     const cards = units.filter(u => column.statuses.includes(u.main.status));
     const isDone = column.cls === "s-done";
     if (isDone) cards.sort((a, b) => String(b.main.updated).localeCompare(String(a.main.updated)));
-    const shown = isDone ? cards.slice(0, RECENT_DONE) : cards;
-    const earlier = isDone ? cards.slice(RECENT_DONE) : [];
+    const shown = cards.slice(0, SHOWN_UNITS);
+    const earlier = cards.slice(SHOWN_UNITS);
     return `<div class="column">
       <h3 class="${column.cls}"><span>${esc(column.title)}</span><span>${cards.length}</span></h3>
       ${shown.map(renderCard).join("") || `<div class="empty">None</div>`}
-      ${earlier.length ? `<details><summary>${earlier.length} earlier</summary>${earlier.map(renderCard).join("")}</details>` : ""}
+      ${earlier.length ? `<details data-card="${esc("column:" + column.cls)}"${openCards.has("column:" + column.cls) ? " open" : ""}><summary>${earlier.length} more</summary>${earlier.map(renderCard).join("")}</details>` : ""}
     </div>`;
   }).join("") + `</div>` + renderUnplaced(units);
 }
@@ -454,19 +455,17 @@ function renderTasks(items) {
   const tasks = items.filter(i => i.kind === "task");
   if (!tasks.length) return `<div class="empty">No task with several units.</div>`;
   const done = ["merged", "cleaned up"];
-  return `<div class="card"><table>
-    <tr><th>Task</th><th>Status</th><th>Units</th><th>Done</th></tr>
-    ${tasks.map(task => {
-      const units = items.filter(i => i.kind === "unit" && String(i.main.task) === String(task.issue));
-      const finished = units.filter(u => done.includes(u.main.status)).length;
-      return `<tr>
-        <td><b>${issueLink(task.issue, task.repo, task.main.mode)} ${esc(task.name)}</b></td>
-        <td>${pill(task.main.status)}</td>
-        <td>${units.map(u => `${issueLink(u.issue, u.repo, u.main.mode)} ${esc(u.name)} ${pill(u.main.status)}`).join("<br>") || `<span class="muted">none recorded</span>`}</td>
-        <td>${finished} / ${units.length}</td>
-      </tr>`;
-    }).join("")}
-  </table></div>`;
+  return `<div class="card">${tasks.map(task => {
+    const units = items.filter(i => i.kind === "unit" && String(i.main.task) === String(task.issue));
+    const finished = units.filter(u => done.includes(u.main.status)).length;
+    const key = "task:" + task.issue;
+    return `<details class="item" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
+      <summary><b>${issueLink(task.issue, task.repo, task.main.mode)} ${esc(task.name)}</b>
+        ${pill(task.main.status)} <span class="muted">${finished} / ${units.length} units done</span></summary>
+      <ul>${units.map(u => `<li>${issueLink(u.issue, u.repo, u.main.mode)} ${esc(u.name)} ${pill(u.main.status)}</li>`).join("")
+        || `<li class="muted">No unit recorded</li>`}</ul>
+    </details>`;
+  }).join("")}</div>`;
 }
 
 function render(data, live) {

@@ -469,9 +469,9 @@ open `for_user` item names is marked as waiting for the user on its card, with
 how long it has waited. Then comes the merge train,
 then the board of units, the tasks, every session's
 `decisions` newest first, each a `what` line that opens to the rest, and the
-sessions. Done units and decisions only grow,
-so the page shows the latest of each, the 10 most recently done units and the
-20 newest decisions, and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a card the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
+sessions. Each column of the board shows 5 units, the done column the 5 most
+recently done, and folds the rest; decisions only grow, so the page shows the
+20 newest and folds the rest; the ledgers keep them all. A unit's card shows only its title until opened, and a task only its name, status and how many of its units are done, opening to the list of its units; what the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
 to the repository in hosted mode. The merge train shows, for each target branch, whether it is broken and since
 when, its segments not yet ended in order, each with its work branches, status
 and how long it has been checked, the work branches waiting and for how long,
