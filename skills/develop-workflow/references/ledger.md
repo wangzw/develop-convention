@@ -265,11 +265,16 @@ platform checks, named after the branch it checks, such as
 |---|---|
 | `checking` | Its run, or a rerun, is going on |
 | `passed` | It passed and waits for the segments in front of it |
-| `failed` | Its run failed; its failures are being judged, or it waits for the segments in front of it |
+| `failed` | Its run failed; its failures are being judged, or it waits for the segments in front of it. Never final: it moves on to `checking` for a rerun, `bisecting`, `bisected` or `voided` |
 | `bisecting` | Its parts are being checked; their own files show how |
 | `landed` | The target branch was fast-forwarded to it and pushed. It has ended |
-| `bisected` | Bisection ended; `outcomes` says where each work branch went. It has ended |
+| `bisected` | Bisection ended; `outcomes` says where each work branch went. A one-branch segment whose failure is judged its own ends here too, with its branch ejected. It has ended |
 | `voided` | It was given up and its work branches returned to waiting. It has ended |
+
+The write that sets `ended` also sets one of the ended statuses, and the
+reverse: a segment never has `ended` filled in under `checking`, `passed`,
+`failed` or `bisecting`, nor an ended status with `ended` null, and a segment
+in `archive/train/` has ended. The dashboard reports a file that breaks this.
 
 ```json
 {
@@ -367,6 +372,15 @@ unit is no longer in its directory, the architect looks for it in that session's
 | `branch`, `tip`, `pull_request` | the other session's entry and `git rev-parse` of the branch |
 | `owed_by_me` | the other session's `owed_to_me`, and the reverse |
 | `returned_items` | the returned items the architect sent and their state |
+
+The train is reconciled at the same alignment, from the files, not a listing:
+read every file in the engineer's `train/` and `breaks/` and compare each
+segment that has not ended against the live state. Its train branch still
+exists (locally or on the remote); its `outcomes` do not yet cover every unit;
+its units' entries name it in `segment`. A segment that fails any of these has
+in fact ended or moved on, and the engineer is told to correct the file. The
+dashboard's list of problems for both ledgers is empty after every alignment;
+any item on it is handled the same way.
 
 - The live state prevails over any ledger: git, the issue's state and CI are
   what happened; the ledgers are records of it.

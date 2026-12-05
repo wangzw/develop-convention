@@ -167,6 +167,32 @@ class TrainFiles(unittest.TestCase):
         del data["segment"]
         self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e"), ["e: field `segment` is missing"])
 
+    def read_segment(self, data, archived=False):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as tmp:
+            directory = pathlib.Path(tmp) / "archive" if archived else pathlib.Path(tmp)
+            (directory / "train").mkdir(parents=True)
+            (directory / "train" / file_name(data["train_branch"])).write_text(json.dumps(data))
+            return L.read_train(directory, "eng/archive" if archived else "eng", archived=archived)[1]
+
+    def test_ended_segment_left_in_an_open_status_is_reported(self):
+        data = segment("train/main/20261205-003630", "failed", at(1), at(0, 30), [129],
+                       [run(at(1), at(0, 40), "fail")],
+                       outcomes=[{"issue": 129, "outcome": "ejected", "why": "fails on its own"}])
+        self.assertEqual(self.read_segment(data),
+                         ["eng/train/train__main__20261205-003630.json: `ended` is set but `status` 'failed' "
+                          "is not one of bisected, landed, voided"])
+
+    def test_segment_in_an_ended_status_without_ended_is_reported(self):
+        data = segment("train/main/1", "landed", at(1), None, [61],
+                       outcomes=[{"issue": 61, "outcome": "landed", "why": "passed"}])
+        self.assertEqual(self.read_segment(data),
+                         ["eng/train/train__main__1.json: `status` 'landed' has ended but `ended` is null"])
+
+    def test_archived_segment_in_an_open_status_is_reported(self):
+        data = segment("train/main/1", "checking", at(1), units=[61])
+        self.assertEqual(self.read_segment(data, archived=True),
+                         ["eng/archive/train/train__main__1.json: archived but `status` 'checking' has not ended"])
+
     def test_archived_schema_4_entry_needs_no_queue_fields(self):
         self.assertEqual(L.check(entry(7, version=4), L.entry_fields(entry(7, version=4)), "e", archived=True), [])
 

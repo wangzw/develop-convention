@@ -281,6 +281,15 @@ def read_train(directory, label, archived=False):
             if sub == "train":
                 if isinstance(data.get("train_branch"), str) and file_stem(data["train_branch"]) != path.stem:
                     problems.append(f"{where}: `train_branch` differs from the file name")
+                status = data.get("status")
+                if status in SEGMENT_ALLOWED["status"]:
+                    if status in ENDED and data.get("ended") is None:
+                        problems.append(f"{where}: `status` {status!r} has ended but `ended` is null")
+                    elif status not in ENDED and data.get("ended") is not None:
+                        problems.append(f"{where}: `ended` is set but `status` {status!r} "
+                                        f"is not one of {', '.join(sorted(ENDED))}")
+                    elif status not in ENDED and archived:
+                        problems.append(f"{where}: archived but `status` {status!r} has not ended")
                 found["segments"].append(dict(data, _archived=archived))
             else:
                 if isinstance(data.get("target"), str) and not path.stem.startswith(file_stem(data["target"]) + "__"):
