@@ -362,7 +362,10 @@ function activityLine(a) {
 
 function renderSessions(data) {
   if (!data.sessions.length) return `<div class="empty">No ledger found under .workflow/ledgers/.</div>`;
-  return `<div class="grid sessions">` + data.sessions.map(s => {
+  const active = data.sessions.filter(s => !(s.activity && s.activity.inactive));
+  const hidden = data.sessions.length - active.length;
+  const note = hidden ? `<div class="note">${hidden} session${hidden === 1 ? "" : "s"} inactive for over a day not shown.</div>` : "";
+  return note + `<div class="grid sessions">` + active.map(s => {
     const info = s.session || {};
     const auth = Array.isArray(info.pre_authorizations) ? info.pre_authorizations : [];
     return `<div class="card">

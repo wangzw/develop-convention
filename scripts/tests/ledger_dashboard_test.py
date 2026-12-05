@@ -854,5 +854,26 @@ class WindowShown(unittest.TestCase):
             self.assertIn("last 7 days", shown[start:shown.index("<h2>", start + 1)], section)
 
 
+@unittest.skipUnless(NODE, "node is needed to run the page's script")
+class SessionsShown(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name) / "p"
+        ledgers = self.root / ".workflow" / "ledgers"
+        for name, hours in (("recent", 2), ("gone", 30)):
+            (ledgers / name).mkdir(parents=True)
+            (ledgers / name / "session.json").write_text(json.dumps(dict(session(), session=name, updated=at(hours))))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_only_sessions_active_within_a_day_are_listed(self):
+        shown = render_page(L.load_all([self.root], NOW))["main"]
+        sessions = shown[shown.index("<h2>Sessions</h2>"):]
+        self.assertIn(">recent<", sessions)
+        self.assertNotIn(">gone<", sessions)
+        self.assertIn("1 session inactive for over a day not shown", sessions)
+
+
 if __name__ == "__main__":
     unittest.main()

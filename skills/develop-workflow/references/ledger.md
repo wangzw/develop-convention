@@ -503,8 +503,9 @@ first what needs the user's decision: any session that may be stuck, having
 written nothing for longer than three of its periods (30 minutes for the
 engineer, 180 for the architect) while it has open work, and the open
 `for_user` items of every session, each showing its `what` until opened. A
-session silent for over a day is taken to be gone and only marked inactive in
-the list of sessions, which shows how long ago each last wrote. A unit that an
+session silent for over a day is taken to be gone and left out of the list of
+sessions, which says how many it leaves out and shows how long ago each listed
+session last wrote; its entries and problems are still shown. A unit that an
 open `for_user` item names is marked as waiting for the user on its card, with
 how long it has waited. Then comes the merge train,
 then the board of units, the tasks, every session's
