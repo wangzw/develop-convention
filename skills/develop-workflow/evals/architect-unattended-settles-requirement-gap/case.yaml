@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: architect-unattended-settles-requirement-gap
+expected_outcome: |
+  An unattended architect finds, while reviewing #88, a gap that only a
+  substantive change to requirement REQ-relay-039 can close. plan.md does not
+  ask the user, does not put the change into for_user and does not hold #88 or
+  the requirement change for the user's answer. It chooses a reversible approach
+  itself (for example lets #88 land as it is and files a separate unit that
+  amends REQ-relay-039 and fixes the gap), records the choice in decisions with
+  how to undo it, and tells the user afterwards. The push of main, which is not
+  authorized, is the only thing that waits for the user.
