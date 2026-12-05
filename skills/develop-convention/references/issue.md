@@ -233,6 +233,15 @@ When working on A turns up something new, B, choose the relation this way:
 3. B is not part of A and A does not have to wait for B: file B on its own and
    only record A as its origin.
 
+When B is a change to another repository, file it in the repository that owns
+that change, whichever repository A is in. The three relations hold as they
+are, but a link across repositories (sub-issue, dependency, or an origin
+written as `<owner>/<name>#<number>`) is made only where each side may show the
+other: an issue in a public repository never names a private repository or
+anything in it, such as its name, its issue numbers, hosts or addresses. Its
+origin is then said in words, such as "found while deploying the service", and
+the link is kept on the private side.
+
 Sub-issues. A sub-issue has exactly one parent. The parent's state is not
 derived from its sub-issues; parent and sub-issue each follow the transitions on
 their own. When the parent is rejected or withdrawn, its sub-issues are not

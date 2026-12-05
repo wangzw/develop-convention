@@ -4,6 +4,7 @@ import datetime
 import importlib.util
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -436,12 +437,185 @@ class Trains(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         printed = json.loads(result.stdout)
         self.assertEqual([w["issue"] for w in printed["waiting"]], [85])
-        self.assertIn("24h", printed["targets"]["main"]["metrics"])
+        main = [t for t in printed["targets"] if (t["project"], t["target"]) == (self.root.name, "main")]
+        self.assertIn("24h", main[0]["metrics"])
 
     def test_open_breakage_marks_the_target_broken(self):
         self.write("breaks", "main__20261204-110000.json", breakage(at(1), None))
         train = L.load(self.root, now=NOW)["trains"]["targets"]["main"]
         self.assertEqual(train["broken"]["since"], at(1))
+
+
+def make_project(root, repository=None, issue=116, mode="local"):
+    """A project with an architect and an engineer; the unit `issue` waits for the train and for the user."""
+    ledgers = root / ".workflow" / "ledgers"
+    for name, role in (("arch", "architect"), ("eng", "engineer")):
+        (ledgers / name).mkdir(parents=True)
+        info = dict(session(), session=name, role=role, repository=repository, updated=at(0))
+        if role == "architect":
+            info["for_user"] = [dict(FOR_USER, issue=issue, what=f"Deploy {root.name}?")]
+            info["decisions"] = [dict(DECISION, issue=issue, what=f"Chose for {root.name}")]
+        (ledgers / name / "session.json").write_text(json.dumps(info))
+        unit = dict(entry(issue, at(1), None, "on the train"), mode=mode, name=f"unit of {root.name}")
+        (ledgers / name / f"{issue}.json").write_text(json.dumps(unit))
+    return root
+
+
+class Projects(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.base = pathlib.Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def roots(self, *names, **kwargs):
+        return [make_project(self.base / name, **kwargs) for name in names]
+
+    def test_label_is_the_basename_and_takes_the_parent_where_basenames_collide(self):
+        roots = [pathlib.Path("/w/a/app"), pathlib.Path("/w/b/app"), pathlib.Path("/w/deploy")]
+        self.assertEqual(L.project_labels(roots), ["a/app", "b/app", "deploy"])
+        same_parent = [pathlib.Path("/w/x/a/app"), pathlib.Path("/w/y/a/app")]
+        self.assertEqual(L.project_labels(same_parent), ["x/a/app", "y/a/app"])
+
+    def test_two_roots_are_merged_with_their_labels(self):
+        app, deploy = self.roots("app", "deploy")
+        data = L.load_all([app, deploy], NOW)
+        self.assertEqual((data["project"], data["labelled"]), ("app, deploy", True))
+        self.assertEqual([p["label"] for p in data["projects"]], ["app", "deploy"])
+        self.assertEqual([(s["project"], s["dir"]) for s in data["sessions"]],
+                         [("app", "arch"), ("app", "eng"), ("deploy", "arch"), ("deploy", "eng")])
+        self.assertEqual([s["problems"] for s in data["sessions"]], [[]] * 4)
+
+    def test_each_project_keeps_its_own_repository(self):
+        app = make_project(self.base / "app", repository="org/app", mode="hosted")
+        deploy = make_project(self.base / "deploy", repository="org/deploy", mode="hosted")
+        data = L.load_all([app, deploy], NOW)
+        self.assertEqual([(p["label"], p["repository"]) for p in data["projects"]],
+                         [("app", "org/app"), ("deploy", "org/deploy")])
+
+    def test_trains_of_the_same_target_and_issue_stay_apart(self):
+        self.build_segments()
+        data = L.load_all(self.roots_made, NOW)
+        self.assertEqual([(t["project"], t["target"]) for t in data["trains"]["targets"]],
+                         [("app", "main"), ("deploy", "main")])
+        self.assertEqual([(w["project"], w["issue"]) for w in data["trains"]["waiting"]],
+                         [("app", 116), ("deploy", 116)])
+
+    def build_segments(self):
+        self.roots_made = self.roots("app", "deploy")
+        for root in self.roots_made:
+            current = segment("train/main/20261204-113000", "checking", at(0, 30), units=[80])
+            train = root / ".workflow" / "ledgers" / "eng" / "train"
+            train.mkdir()
+            (train / file_name(current["train_branch"])).write_text(json.dumps(current))
+
+    def test_remote_is_listed_per_root_and_labelled(self):
+        app, deploy = self.roots("app", "deploy")
+        asked = []
+
+        def remote(label, branch):
+            def listing(hosted):
+                asked.append((label, hosted))
+                return {"branches": [branch], "pull_requests": [], "errors": []}
+            return listing
+
+        data = L.load_all([app, deploy], NOW, remotes=[remote("app", "probe/80-x"), remote("deploy", "probe/81-y")])
+        self.assertEqual(asked, [("app", False), ("deploy", False)])
+        self.assertEqual(data["remote"], [
+            {"project": "app", "problem": "origin/probe/80-x: no open entry has issue #80; "
+                                          "delete the branch once its content is on the target branch"},
+            {"project": "deploy", "problem": "origin/probe/81-y: no open entry has issue #81; "
+                                             "delete the branch once its content is on the target branch"},
+        ])
+
+    def test_single_root_is_not_labelled(self):
+        (app,) = self.roots("app")
+        data = L.load_all([app], NOW)
+        self.assertEqual((data["project"], data["labelled"]), ("app", False))
+
+    def test_same_root_given_twice_is_read_once(self):
+        (app,) = self.roots("app")
+        data = L.load_all([app, app / "."], NOW)
+        self.assertEqual(len(data["sessions"]), 2)
+
+    def test_cli_reads_several_roots(self):
+        self.build_segments()
+        app, deploy = self.roots_made
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(app), str(deploy), "--trains"],
+                                capture_output=True, text=True, check=True)
+        printed = json.loads(result.stdout)
+        self.assertEqual([(t["project"], t["target"]) for t in printed["targets"]], [("app", "main"), ("deploy", "main")])
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(app), str(deploy)],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stderr, "")
+        written = app / ".workflow" / "dashboard.html"
+        self.assertTrue(written.is_file())
+        self.assertFalse((deploy / ".workflow" / "dashboard.html").exists())
+        self.assertIn('"project": "app, deploy"', written.read_text(encoding="utf-8"))
+
+
+NODE = shutil.which("node")
+
+
+def render_page(data):
+    """Run the page's script under node with a stand-in DOM; return the header's project and the main HTML."""
+    if NODE is None:
+        raise unittest.SkipTest("node is needed to run the page's script")
+    html = L.page(data)
+    script =html[html.index("<script>") + len("<script>"):html.rindex("</script>")]
+    stub = ("const elements = {};\n"
+            "const document = { addEventListener() {}, getElementById(id) {"
+            " return elements[id] || (elements[id] = { textContent: '', innerHTML: '' }); } };\n")
+    tail = "\nprocess.stdout.write(JSON.stringify({ project: elements.project.textContent, main: elements.main.innerHTML }));\n"
+    result = subprocess.run([NODE, "-"], input=stub + script + tail, capture_output=True, text=True, check=True)
+    if result.stderr:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+@unittest.skipUnless(NODE, "node is needed to run the page's script")
+class Page(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.base = pathlib.Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_hosted_links_use_each_projects_repository(self):
+        app = make_project(self.base / "app", repository="org/app", mode="hosted")
+        deploy = make_project(self.base / "deploy", repository="org/deploy", mode="hosted")
+        shown = render_page(L.load_all([app, deploy], NOW))["main"]
+        for label in ("app", "deploy"):
+            start = shown.index(f'data-card="unit:{label}:116"')
+            card = shown[start:shown.index("</details>", start)]
+            self.assertIn(f"https://github.com/org/{label}/issues/116", card)
+        waiting = shown[shown.index("Waiting:"):]
+        self.assertIn("https://github.com/org/deploy/issues/116", waiting[:waiting.index("</div>")])
+
+    def test_same_issue_in_two_projects_gives_two_cards(self):
+        app = make_project(self.base / "app")
+        deploy = make_project(self.base / "deploy")
+        shown = render_page(L.load_all([app, deploy], NOW))
+        self.assertIn('data-card="unit:app:116"', shown["main"])
+        self.assertIn('data-card="unit:deploy:116"', shown["main"])
+        self.assertIn("unit of app", shown["main"])
+        self.assertIn("unit of deploy", shown["main"])
+
+    def test_several_roots_show_project_labels(self):
+        app = make_project(self.base / "app")
+        deploy = make_project(self.base / "deploy")
+        shown = render_page(L.load_all([app, deploy], NOW))
+        self.assertEqual(shown["project"], "app, deploy")
+        self.assertIn('<span class="badge project">deploy</span>', shown["main"])
+
+    def test_single_root_shows_no_project_label(self):
+        app = make_project(self.base / "app")
+        shown = render_page(L.load_all([app], NOW))
+        self.assertEqual(shown["project"], "app")
+        self.assertNotIn("badge project", shown["main"])
+        self.assertIn('data-card="unit:app:116"', shown["main"])
 
 
 if __name__ == "__main__":

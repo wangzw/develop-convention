@@ -103,6 +103,11 @@ Where they speak of a row, they mean one entry file.
 }
 ```
 
+A session that serves several repositories has a `session.json` in each, with
+its own `repository` and `aligned`; the session-level fields are kept only in
+the home repository's (SKILL.md, "A session that serves several
+repositories").
+
 ## Items for the user and decisions
 
 The user reads `for_user` items and decisions without having followed the
@@ -369,7 +374,9 @@ target-branch SHA the ledger records anywhere (such as a previous alignment note
 entry), and only where it records none, from the dispatch of the oldest open unit. When an alignment ends, `aligned` is set to
 its time and the remote target branch it saw. Where the other session's entry for an open
 unit is no longer in its directory, the architect looks for it in that session's
-`archive/`, and only there.
+`archive/`, and only there. A session that serves several repositories
+reconciles each one on its own at the same alignment, from that repository's
+`aligned`, and settles and archives in each.
 
 | Compared | Against |
 |---|---|
@@ -446,12 +453,19 @@ lists what does not conform, and computes the merge train's metrics from the
 segment and breakage files.
 
 ```
-python3 <this skill>/scripts/ledger_dashboard.py <project root>
-python3 <this skill>/scripts/ledger_dashboard.py <project root> --serve
-python3 <this skill>/scripts/ledger_dashboard.py <project root> --trains
+python3 <this skill>/scripts/ledger_dashboard.py <project root>...
+python3 <this skill>/scripts/ledger_dashboard.py <project root>... --serve
+python3 <this skill>/scripts/ledger_dashboard.py <project root>... --trains
 ```
 
-The first form writes a snapshot to `<project root>/.workflow/dashboard.html`.
+It takes one project root or several, for sessions that serve several
+repositories; with none it reads the current directory. Given several, it shows
+them on one page: every unit, task, item, decision, session, merge train and
+problem is marked with its project, named after the root's directory (with as
+many parent directories as it takes to tell two apart), issue and pull request
+numbers link to that project's repository, and the same issue number in two
+projects makes two cards. Given one, the page carries no such marks. The first
+form writes a snapshot to the first root's `.workflow/dashboard.html`.
 The second serves a page on `127.0.0.1` that rereads the ledgers every few
 seconds; `--host <address>` binds another address and `--port` another port
 (default 3120; 0 picks a free one). The third prints the merge trains and their

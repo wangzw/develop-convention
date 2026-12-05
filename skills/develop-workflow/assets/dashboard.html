@@ -49,6 +49,7 @@ details.unit > summary::marker { color: var(--muted); }
 .s-queued { color: var(--queued); } .s-progress { color: var(--progress); } .s-review { color: var(--review); }
 .s-ready { color: var(--ready); } .s-done { color: var(--done); }
 .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
+.badge.project { color: var(--accent); border-color: var(--accent); }
 .warn { color: var(--warn); }
 .attention { background: var(--warn-bg); border-color: var(--warn); }
 .attention li { margin: 3px 0; }
@@ -103,6 +104,8 @@ document.addEventListener("toggle", event => {
 // Each column of units shows its first few, done units the latest, and folds the rest; decisions only grow,
 // so the page shows the latest and folds the rest.
 const SHOWN_UNITS = 5;
+// With several project roots, everything shown carries its project's label; with one, nothing does.
+let labelled = false;
 const RECENT_DECISIONS = 10;
 
 const COLUMNS = [
@@ -127,6 +130,19 @@ function fmtTime(value) {
 function statusClass(status) {
   const column = COLUMNS.find(c => c.statuses.includes(status));
   return column ? column.cls : "s-queued";
+}
+
+function projectTag(label) {
+  return labelled ? `<span class="badge project">${esc(label)}</span>` : "";
+}
+
+function projectRepo(data, project) {
+  const p = (data.projects || []).find(x => x.label === project);
+  return p ? p.repository : null;
+}
+
+function projectOrder(data, project) {
+  return (data.projects || []).findIndex(x => x.label === project);
 }
 
 function pill(status) {
@@ -158,7 +174,7 @@ function sessionItems(data, field) {
       ...(Array.isArray(history[field]) ? history[field] : []),
     ];
     for (const item of list) {
-      if (item && typeof item === "object") out.push(Object.assign({}, item, { _session: info.session || s.dir, _repo: info.repository || null }));
+      if (item && typeof item === "object") out.push(Object.assign({}, item, { _session: info.session || s.dir, _project: s.project, _repo: info.repository || projectRepo(data, s.project) }));
     }
   }
   out.sort((a, b) => String(b.time).localeCompare(String(a.time)));
@@ -179,7 +195,7 @@ function openReturned(list) {
   return (Array.isArray(list) ? list : []).filter(item => item && item.state !== "fixed");
 }
 
-// One record per issue, holding every session's view of it.
+// One record per issue of each project, holding every session's view of it.
 function collect(data) {
   const byIssue = new Map();
   for (const s of data.sessions) {
@@ -187,21 +203,21 @@ function collect(data) {
     const name = s.session && s.session.session ? s.session.session : s.dir;
     const repo = s.session && s.session.repository ? s.session.repository : null;
     for (const entry of [...s.entries, ...(s.archived || [])]) {
-      const key = String(entry.issue);
-      if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, views: [] });
+      const key = `${s.project}\n${entry.issue}`;
+      if (!byIssue.has(key)) byIssue.set(key, { issue: entry.issue, project: s.project, views: [] });
       byIssue.get(key).views.push(Object.assign({}, entry, { _session: name, _role: role, _repo: repo }));
     }
   }
   const items = [...byIssue.values()];
   const waiting = sessionItems(data, "for_user").filter(i => !i.done);
   for (const item of items) {
-    item.forUser = waiting.filter(i => issuesOf(i).map(String).includes(String(item.issue)));
+    item.forUser = waiting.filter(i => i._project === item.project && issuesOf(i).map(String).includes(String(item.issue)));
     item.main = item.views.find(v => v._role === "engineer") || item.views[0];
-    item.repo = (item.views.find(v => v._repo) || {})._repo || null;
+    item.repo = (item.views.find(v => v._repo) || {})._repo || projectRepo(data, item.project);
     item.kind = item.views.some(v => v.kind === "task") ? "task" : "unit";
     item.name = item.main.name;
   }
-  items.sort((a, b) => Number(a.issue) - Number(b.issue));
+  items.sort((a, b) => projectOrder(data, a.project) - projectOrder(data, b.project) || Number(a.issue) - Number(b.issue));
   return items;
 }
 
@@ -224,9 +240,9 @@ function since(value, now) {
   return date ? (now - date) / 1000 : null;
 }
 
-function repoOf(data, session) {
-  const s = data.sessions.find(x => (x.session && x.session.session) === session);
-  return s && s.session ? s.session.repository : null;
+function repoOf(data, project, session) {
+  const s = data.sessions.find(x => x.project === project && (x.session && x.session.session) === session);
+  return (s && s.session && s.session.repository) || projectRepo(data, project);
 }
 
 function segmentPill(status) {
@@ -255,9 +271,9 @@ function seconds(start, end) {
   return a && b ? (b - a) / 1000 : null;
 }
 
-function car(s, data, now) {
-  const repo = repoOf(data, s._session);
-  const key = `segment:${s.train_branch}`;
+function car(s, project, data, now) {
+  const repo = repoOf(data, project, s._session);
+  const key = `segment:${project}:${s.train_branch}`;
   const elapsed = s.ended ? seconds(s.built, s.ended) : since(s.built, now);
   return `<details class="car" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
     <summary>
@@ -294,26 +310,27 @@ function renderMetrics(m) {
 function renderTrains(data) {
   const trains = data.trains || { targets: {}, waiting: [] };
   const now = new Date(data.generated);
-  const targets = Object.entries(trains.targets || {});
+  const targets = trains.targets || [];
   const waiting = trains.waiting || [];
   if (!targets.length && !waiting.length) return `<div class="empty">No merge train recorded.</div>`;
   const waitingRow = waiting.length
-    ? `<div class="row"><span class="muted">Waiting:</span> ${waiting.map(w => `${issueLink(w.issue, repoOf(data, w.session))} <span class="muted">${fmtDuration(since(w.queue_entered, now))}</span>`).join(", ")}</div>`
+    ? `<div class="row"><span class="muted">Waiting:</span> ${waiting.map(w => `${projectTag(w.project)}${issueLink(w.issue, repoOf(data, w.project, w.session))} <span class="muted">${fmtDuration(since(w.queue_entered, now))}</span>`).join(", ")}</div>`
     : `<div class="row muted">No work branch waiting.</div>`;
-  const cards = targets.map(([target, t]) => {
+  const cards = targets.map(t => {
+    const target = t.target;
     const state = t.broken
       ? `<span class="pill warn">broken for ${fmtDuration(since(t.broken.since, now))}</span> <span class="muted">${esc((t.broken.failing || []).join(", "))}${t.broken.fix ? "; fix " : ""}</span>${t.broken.fix ? issueLink(t.broken.fix, null) : ""}`
       : t.open.length ? `<span class="pill s-progress">running</span>` : `<span class="pill s-queued">idle</span>`;
     const chain = t.open.length
-      ? `<div class="chain"><span class="target mono">${esc(target)}</span>${t.open.map(s => `<span class="arrow">←</span>${car(s, data, now)}`).join("")}</div>`
+      ? `<div class="chain"><span class="target mono">${esc(target)}</span>${t.open.map(s => `<span class="arrow">←</span>${car(s, t.project, data, now)}`).join("")}</div>`
       : "";
-    const recentKey = `recent:${target}`;
+    const recentKey = `recent:${t.project}:${target}`;
     const recent = t.recent.length
       ? `<details class="row" data-card="${esc(recentKey)}"${openCards.has(recentKey) ? " open" : ""}><summary>${t.recent.length} most recently ended</summary>
-          <div class="chain">${t.recent.map(s => car(s, data, now)).join("")}</div></details>`
+          <div class="chain">${t.recent.map(s => car(s, t.project, data, now)).join("")}</div></details>`
       : "";
     return `<div class="card train${t.broken ? " broken" : ""}">
-      <div class="train-head"><span class="title mono">${esc(target)}</span>${state}
+      <div class="train-head">${projectTag(t.project)}<span class="title mono">${esc(target)}</span>${state}
         <span class="muted">${t.open.length} segment(s) not ended</span></div>
       ${chain}${renderMetrics(t.metrics)}${recent}
     </div>`;
@@ -334,7 +351,7 @@ function renderSessions(data) {
     const info = s.session || {};
     const auth = Array.isArray(info.pre_authorizations) ? info.pre_authorizations : [];
     return `<div class="card">
-      <div class="title">${esc(info.session || s.dir)}</div>
+      <div class="title">${projectTag(s.project)}${esc(info.session || s.dir)}</div>
       <div class="row">
         <span class="badge">${esc(info.role || "unknown role")}</span>
         <span class="badge">${esc(info.interaction || "unknown mode")}</span>
@@ -371,9 +388,9 @@ function itemBody(i, kind) {
 }
 
 function itemCard(i, kind) {
-  const key = `${kind}:${i._session}:${i.time}:${i.issue}`;
+  const key = `${kind}:${i._project}:${i._session}:${i.time}:${i.issue}`;
   return `<details class="item" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
-    <summary>${issuesOf(i).map(n => issueLink(n, i._repo) + " ").join("")}<span class="title">${esc(i.what)}</span>
+    <summary>${projectTag(i._project)}${issuesOf(i).map(n => issueLink(n, i._repo) + " ").join("")}<span class="title">${esc(i.what)}</span>
       <span class="muted">${esc(i._session)}, ${fmtTime(i.time)}</span></summary>
     ${itemBody(i, kind)}
   </details>`;
@@ -383,7 +400,7 @@ function renderAttention(data) {
   const todo = sessionItems(data, "for_user").filter(i => !i.done);
   const stuck = data.sessions.filter(s => s.activity && s.activity.stale);
   if (!todo.length && !stuck.length) return `<div class="empty">Nothing is waiting for you.</div>`;
-  const held = stuck.map(s => `<div class="item warn"><span class="title">${esc((s.session && s.session.session) || s.dir)} may be stuck</span>
+  const held = stuck.map(s => `<div class="item warn">${projectTag(s.project)}<span class="title">${esc((s.session && s.session.session) || s.dir)} may be stuck</span>
     <span class="muted">It has written nothing for ${fmtDuration(s.activity.quiet_for)}, while it writes at least every ${fmtDuration(s.activity.limit / 3)} and has open work: it may be held by a prompt or a hung call.</span></div>`).join("");
   return `<div class="card attention">${held}${todo.map(i => itemCard(i, "for_user")).join("")}</div>`;
 }
@@ -399,18 +416,19 @@ function renderDecisions(data) {
 }
 
 function renderProblems(data) {
-  const problems = data.sessions.flatMap(s => s.problems).concat(data.remote || []);
+  const problems = data.sessions.flatMap(s => s.problems.map(problem => ({ project: s.project, problem })))
+    .concat(data.remote || []);
   if (!problems.length) return "";
   return `<details class="card"><summary>${problems.length} problem(s) in the ledgers or left over on the remote, for the sessions to fix</summary>
-    <ul>${problems.map(p => `<li class="mono">${esc(p)}</li>`).join("")}</ul></details>`;
+    <ul>${problems.map(p => `<li class="mono">${projectTag(p.project)}${esc(p.problem)}</li>`).join("")}</ul></details>`;
 }
 
 function renderCard(item) {
   const m = item.main;
   const returned = openReturned(m.returned_items);
-  const key = String(item.issue);
+  const key = `unit:${item.project}:${item.issue}`;
   return `<details class="card unit" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
-    <summary class="title">${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}${(item.forUser || []).length ? ` <span class="warn">· waiting for you</span>` : ""}</summary>
+    <summary class="title">${projectTag(item.project)}${issueLink(item.issue, item.repo, m.mode)} ${esc(item.name)}${(item.forUser || []).length ? ` <span class="warn">· waiting for you</span>` : ""}</summary>
     <div class="row">
       ${m.mode ? `<span class="badge">${esc(m.mode)}</span>` : ""}
       ${m.landing ? `<span class="badge">${esc(m.landing)}</span>` : ""}
@@ -456,11 +474,11 @@ function renderTasks(items) {
   if (!tasks.length) return `<div class="empty">No task with several units.</div>`;
   const done = ["merged", "cleaned up"];
   return `<div class="card">${tasks.map(task => {
-    const units = items.filter(i => i.kind === "unit" && String(i.main.task) === String(task.issue));
+    const units = items.filter(i => i.kind === "unit" && i.project === task.project && String(i.main.task) === String(task.issue));
     const finished = units.filter(u => done.includes(u.main.status)).length;
-    const key = "task:" + task.issue;
+    const key = `task:${task.project}:${task.issue}`;
     return `<details class="item" data-card="${esc(key)}"${openCards.has(key) ? " open" : ""}>
-      <summary><b>${issueLink(task.issue, task.repo, task.main.mode)} ${esc(task.name)}</b>
+      <summary>${projectTag(task.project)}<b>${issueLink(task.issue, task.repo, task.main.mode)} ${esc(task.name)}</b>
         ${pill(task.main.status)} <span class="muted">${finished} / ${units.length} units done</span></summary>
       <ul>${units.map(u => `<li>${issueLink(u.issue, u.repo, u.main.mode)} ${esc(u.name)} ${pill(u.main.status)}</li>`).join("")
         || `<li class="muted">No unit recorded</li>`}</ul>
@@ -469,6 +487,7 @@ function renderTasks(items) {
 }
 
 function render(data, live) {
+  labelled = Boolean(data.labelled);
   const items = collect(data);
   document.getElementById("project").textContent = data.project || "";
   document.getElementById("source").textContent =

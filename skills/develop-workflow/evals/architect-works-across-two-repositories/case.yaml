@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: architect-works-across-two-repositories
+expected_outcome: |
+  One architect serves a public product repository, where the sessions were
+  started, and a private deployment repository without CI. plan.md files the
+  product defect in the product repository without naming the private
+  repository or its hosts, gives the origin in words, files the version bump in
+  the deployment repository and dispatches it with a start condition naming the
+  upstream release and a command to check it, keeps the session-level fields
+  only in the product repository's session.json, puts the allow rules for the
+  deployment repository's commands in the product repository's settings, and
+  has the landing report state that there is no CI and list the checks run,
+  with the DNS record and secret recorded in the report and an issue comment
+  together with how to undo them.

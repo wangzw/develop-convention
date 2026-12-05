@@ -29,7 +29,12 @@ workflow runs are allowed beforehand by permission allow rules.
 
 - **Where.** The project's `.claude/settings.local.json`, under
   `permissions.allow`, on every machine a session of the project runs on. The
-  file is not committed, so each such machine gets its own.
+  file is not committed, so each such machine gets its own. A session that
+  serves several repositories gets its rules only from the repository it was
+  started in, so the rules for the commands it runs in the others, written with
+  those repositories' remotes, paths and deploy commands, go in that one file
+  too (SKILL.md, "A session that serves several repositories"); a plan for a
+  unit in another repository names the file its commands rely on.
 - **Who.** The architect drafts the rules for the project and the machine,
   exact enough to paste: the remote, the target branch and the deploy command as
   this project has them, in the permission rule syntax, such as

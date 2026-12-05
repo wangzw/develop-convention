@@ -34,7 +34,8 @@ Convention section names another. A unit's plan says where it merges: straight
 into the target branch, or into an integration branch that collects several
 units and then lands on the target branch as one. Integration, work and train
 branches are never target branches. The merge train lands on the target branch,
-and the CI watched for breakage is the target branch's; in commands,
+and the CI watched for breakage, where the target branch has any, is the target
+branch's; in commands,
 `<target branch>` stands for its name.
 
 ## Take your role
@@ -97,6 +98,29 @@ may do that step, and work starts at once.
 The ledger has a fixed format, defined in `references/ledger.md`; read it before
 writing a ledger file. `scripts/ledger_dashboard.py` shows every session's ledger
 on one page.
+
+## A session that serves several repositories
+
+One architect and one engineer may serve more than one repository, such as a
+product and the repository that deploys it. Each repository is then a project of
+its own for this skill: it has its own `.workflow/`, ledger directory, issues,
+plans, worktrees, target branch and merge train, and whatever this skill says of
+the project root is done in each repository separately, alignment and
+reconciling included. A change that needs both is split into a unit per
+repository, each filed where its change lands. An issue, plan reference or
+commit in a public repository never names a private one or anything in it, not
+even as an origin (develop-convention, `references/issue.md`).
+
+What belongs to the session and not to a repository is kept once, in the ledger
+of the home repository, the one the session was started in: the interaction
+mode and its log, the pre-authorizations and the `for_user` items. The other
+repositories' `session.json` copy `interaction` and leave `interaction_log`,
+`pre_authorizations` and `for_user` empty; an item that concerns another
+repository names it, and a pre-authorization's scope names the repositories it
+covers. The permission rules Claude Code applies are those of the directory the
+session was started in, so the allow rules for commands run in every repository
+go in the home repository's settings (`references/setup.md`, "Allow the outward
+commands"). The dashboard is started once, with every repository's root.
 
 ## Pre-authorization at session start
 

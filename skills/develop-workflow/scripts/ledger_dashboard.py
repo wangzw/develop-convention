@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Show every session's ledger under a project on one page.
+"""Show every session's ledger under one or more projects on one page.
 
-    ledger_dashboard.py <project root>            write .workflow/dashboard.html
-    ledger_dashboard.py <project root> --serve    serve a page that rereads the ledgers
-    ledger_dashboard.py <project root> --serve --host <address>
-                                                  serve on another address than 127.0.0.1
-    ledger_dashboard.py <project root> --trains   print the merge trains and their metrics as JSON
+    ledger_dashboard.py <project root>...            write .workflow/dashboard.html under the first root
+    ledger_dashboard.py <project root>... --serve    serve a page that rereads the ledgers
+    ledger_dashboard.py <project root>... --serve --host <address>
+                                                     serve on another address than 127.0.0.1
+    ledger_dashboard.py <project root>... --trains   print the merge trains and their metrics as JSON
+
+With several roots, everything shown is labelled with the project it belongs to:
+the root's directory name, preceded by as many parent directories as it takes to
+tell roots with the same name apart.
 
 The script only reads the ledgers and lists the remote's branches and open pull
 requests; it changes nothing. The format it checks is the one defined in
@@ -447,7 +451,7 @@ def activity(session, entries, segments, breaks, now):
         return {"last_write": None, "quiet_for": None, "limit": None, "stale": False, "inactive": False}
     latest, written = max(times, key=lambda t: t[0])
     quiet = max(0.0, (now - latest).total_seconds())
-    limit = STALE_AFTER.get((session or {}).get("role"))
+    limit = STALE_AFTER.get((session or {}).get("role") or "")
     open_work = any(e.get("status") not in ("merged", "cleaned up") for e in entries) or \
         any(s.get("status") not in ENDED for s in segments if not s.get("_archived"))
     inactive = quiet > INACTIVE_AFTER.total_seconds()
@@ -479,9 +483,9 @@ def remote_state(project, hosted):
         try:
             done = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=REMOTE_TIMEOUT)
         except (OSError, subprocess.TimeoutExpired) as error:
-            return None, f"{' '.join(command[:3])} failed: {error}"
+            return "", f"{' '.join(command[:3])} failed: {error}"
         if done.returncode != 0:
-            return None, f"{' '.join(command[:3])} failed: {done.stderr.strip() or done.returncode}"
+            return "", f"{' '.join(command[:3])} failed: {done.stderr.strip() or done.returncode}"
         return done.stdout, None
 
     _, error = run(["git", "remote", "get-url", "origin"])
@@ -624,6 +628,51 @@ def load(project, now=None, remote=None):
     }
 
 
+def project_labels(projects):
+    """A short label for each root: its name, with parent directories added until no two labels are the same."""
+    parts = [p.parts[1:] if p.anchor and len(p.parts) > 1 else p.parts for p in projects]
+    depth = [1] * len(projects)
+    while True:
+        labels = ["/".join(parts[i][-depth[i]:]) for i in range(len(projects))]
+        clashing = [i for i, text in enumerate(labels) if labels.count(text) > 1 and depth[i] < len(parts[i])]
+        if not clashing:
+            return labels
+        for i in clashing:
+            depth[i] += 1
+
+
+def load_all(projects, now=None, remotes=None):
+    """Read every root's ledgers and merge them, each part labelled with its project.
+
+    remotes gives, for each root in turn, the remote listing that load takes, or None.
+    """
+    now = now or datetime.datetime.now().astimezone()
+    unique = []
+    for root in projects:
+        root = pathlib.Path(root).resolve()
+        if root not in unique:
+            unique.append(root)
+    remotes = list(remotes) if remotes is not None else [None] * len(projects)
+    remote_of = {}
+    for root, remote in zip(projects, remotes):
+        remote_of.setdefault(pathlib.Path(root).resolve(), remote)
+    labels = project_labels(unique)
+    merged = {"project": ", ".join(labels), "labelled": len(unique) > 1, "projects": [],
+              "generated": now.isoformat(timespec="seconds"), "sessions": [],
+              "trains": {"targets": [], "waiting": []}, "remote": []}
+    for root, label in zip(unique, labels):
+        data = load(root, now, remote_of.get(root))
+        repository = next((s["session"]["repository"] for s in data["sessions"]
+                           if isinstance(s["session"], dict) and isinstance(s["session"].get("repository"), str)), None)
+        merged["projects"].append({"label": label, "repository": repository})
+        merged["sessions"] += [dict(s, project=label) for s in data["sessions"]]
+        merged["trains"]["targets"] += [dict(train, project=label, target=target)
+                                        for target, train in data["trains"]["targets"].items()]
+        merged["trains"]["waiting"] += [dict(w, project=label) for w in data["trains"]["waiting"]]
+        merged["remote"] += [{"project": label, "problem": problem} for problem in data["remote"]]
+    return merged
+
+
 def page(data=None):
     """The dashboard page, with the data embedded when given."""
     template = TEMPLATE.read_text(encoding="utf-8")
@@ -634,15 +683,15 @@ def page(data=None):
     return template.replace(PLACEHOLDER, embedded)
 
 
-def serve(project, host, port):
-    remote = RemoteCache(project)
+def serve(projects, host, port):
+    remotes = [RemoteCache(project) for project in projects]
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path in ("/", "/index.html"):
                 body, kind = page().encode("utf-8"), "text/html; charset=utf-8"
             elif self.path.split("?")[0] == "/data.json":
-                body = json.dumps(load(project, remote=remote), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(load_all(projects, remotes=remotes), ensure_ascii=False).encode("utf-8")
                 kind = "application/json; charset=utf-8"
             else:
                 self.send_error(404)
@@ -662,7 +711,7 @@ def serve(project, host, port):
 
     server = Server((host, port), Handler)
     shown = f"[{host}]" if ":" in host else host
-    print(f"Ledger dashboard for {project} at http://{shown}:{server.server_address[1]}/", flush=True)
+    print(f"Ledger dashboard for {', '.join(map(str, projects))} at http://{shown}:{server.server_address[1]}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -673,32 +722,37 @@ def serve(project, host, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("project", nargs="?", default=".", help="the project root (default: the current directory)")
+    parser.add_argument("project", nargs="*", default=["."],
+                        help="the project roots (default: the current directory)")
     parser.add_argument("--serve", action="store_true", help="serve a page that rereads the ledgers every few seconds")
     parser.add_argument("--host", default="127.0.0.1", help="address for --serve to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=3120, help="port for --serve (default: 3120; 0 picks a free one)")
     parser.add_argument("--trains", action="store_true", help="print the merge trains and their metrics as JSON")
-    parser.add_argument("--output", help="where to write the snapshot (default: <project>/.workflow/dashboard.html)")
+    parser.add_argument("--output",
+                        help="where to write the snapshot (default: <first project root>/.workflow/dashboard.html)")
     args = parser.parse_args()
 
-    project = pathlib.Path(args.project).resolve()
-    if not project.is_dir():
-        sys.exit(f"{project} is not a directory")
+    projects = [pathlib.Path(project).resolve() for project in args.project]
+    for project in projects:
+        if not project.is_dir():
+            sys.exit(f"{project} is not a directory")
     if args.serve:
-        serve(project, args.host, args.port)
+        serve(projects, args.host, args.port)
         return
 
-    data = load(project, remote=None if args.trains else lambda hosted: remote_state(project, hosted))
+    remotes = None if args.trains else [lambda hosted, project=project: remote_state(project, hosted)
+                                         for project in projects]
+    data = load_all(projects, remotes=remotes)
     if args.trains:
         print(json.dumps(data["trains"], ensure_ascii=False, indent=2))
         return
-    output = pathlib.Path(args.output).resolve() if args.output else project / ".workflow" / "dashboard.html"
+    output = pathlib.Path(args.output).resolve() if args.output else projects[0] / ".workflow" / "dashboard.html"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(page(data), encoding="utf-8")
     problems = sum(len(s["problems"]) for s in data["sessions"])
     entries = sum(len(s["entries"]) for s in data["sessions"])
-    print(f"Wrote {output}: {len(data['sessions'])} sessions, {entries} entries, {problems} format problems, "
-          f"{len(data['remote'])} left over on the remote")
+    print(f"Wrote {output}: {len(data['projects'])} projects, {len(data['sessions'])} sessions, {entries} entries, "
+          f"{problems} format problems, {len(data['remote'])} left over on the remote")
 
 
 if __name__ == "__main__":
