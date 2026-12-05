@@ -398,9 +398,9 @@ function renderDecisions(data) {
 }
 
 function renderProblems(data) {
-  const problems = data.sessions.flatMap(s => s.problems);
+  const problems = data.sessions.flatMap(s => s.problems).concat(data.remote || []);
   if (!problems.length) return "";
-  return `<details class="card"><summary>${problems.length} ledger format problem(s), for the sessions to fix</summary>
+  return `<details class="card"><summary>${problems.length} problem(s) in the ledgers or left over on the remote, for the sessions to fix</summary>
     <ul>${problems.map(p => `<li class="mono">${esc(p)}</li>`).join("")}</ul></details>`;
 }
 

@@ -176,7 +176,7 @@ One file per task and per unit, named `<issue number>.json`.
 | `dispatcher` | string or null | The session name of the architect that dispatched it |
 | `engineer` | string or null | The session name of the engineer it was dispatched to |
 | `branch` | string or null | The work branch. It keeps the name after the branch is deleted; `status` says whether the branch still exists |
-| `pull_request` | number or null | In platform mode, the number of the unit's pull request; `null` otherwise |
+| `pull_request` | number or null | The number of the unit's open pull request: in platform mode its pull request, and with the merge train a pull request opened on the work branch, such as a draft to run the remote CI; `null` when there is none |
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
 | `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up` |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
@@ -387,6 +387,15 @@ in fact ended or moved on, and the engineer is told to correct the file. The
 dashboard's list of problems for both ledgers is empty after every alignment;
 any item on it is handled the same way.
 
+The remote is reconciled at the same alignment, from `git ls-remote --heads origin`
+and, in hosted mode, `gh pr list --state open`. A work branch, or a branch named
+`probe/<issue number>-…`, belongs to the unit whose issue number its name
+carries, and a pull request to the unit of its head branch. One whose unit is
+`cleaned up` or has no open entry in any ledger, and a train branch whose
+segment has ended, is left over: the engineer is told to clean it up as
+`references/engineer.md`, step 8, says. A branch that maps to no issue and is
+not a long-lived branch is asked about.
+
 - The live state prevails over any ledger: git, the issue's state and CI are
   what happened; the ledgers are records of it.
 - Each session corrects only its own ledger. Where an entry disagrees with the
@@ -446,8 +455,8 @@ The first form writes a snapshot to `<project root>/.workflow/dashboard.html`.
 The second serves a page on `127.0.0.1` that rereads the ledgers every few
 seconds; `--host <address>` binds another address and `--port` another port
 (default 3120; 0 picks a free one). The third prints the merge trains and their
-metrics as JSON, for periodic reports and alignments. The script only reads the ledgers; it never
-changes them.
+metrics as JSON, for periodic reports and alignments. The script only reads the ledgers and lists the
+remote; it never changes anything.
 
 The page reads each session's ledger directory and its `archive/`. It puts
 first what needs the user's decision: any session that may be stuck, having
@@ -483,7 +492,11 @@ the last 7 days, counting segments by when they ended:
 The counts of work branches and segments landed are in the `--trains` output,
 for the engineer's periodic report, but not on the page. The metrics come only
 from the files, so anyone can check them; no session writes a metric. Format problems are listed last, folded, for
-the sessions to fix; disagreements between sessions are not shown, since the
+the sessions to fix, together with what is left over on the remote as
+"Reconciling" defines it: the remote's branches from `git ls-remote --heads
+origin` and, where any entry is hosted, its open pull requests from `gh pr list`,
+listed at most every 5 minutes on the live page, and a listing that fails is
+listed too; disagreements between sessions are not shown, since the
 sessions settle them by reconciling.
 
 The page is served only when the user asks for it, and the session that started

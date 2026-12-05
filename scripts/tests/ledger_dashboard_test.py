@@ -259,6 +259,83 @@ class Activity(unittest.TestCase):
             self.assertEqual(data["sessions"][0]["activity"]["quiet_for"], 10 * 60)
 
 
+class Remote(unittest.TestCase):
+    def sessions(self, entries=(), segments=()):
+        return [{"dir": "eng", "entries": list(entries), "segments": list(segments)}]
+
+    def remote(self, branches=(), pull_requests=()):
+        return {"branches": list(branches), "pull_requests": [{"number": n, "head": h} for n, h in pull_requests],
+                "errors": []}
+
+    def test_branch_and_pull_request_of_a_cleaned_up_unit_are_left_over(self):
+        found = L.remote_leftovers(self.sessions([entry(127, status="cleaned up")]),
+                                   self.remote(["main", "task/127-split"], [(146, "task/127-split")]))
+        self.assertEqual(found, [
+            "origin/task/127-split: unit #127 is cleaned up; delete the branch once its content is on the target branch",
+            "pull request #146 on task/127-split: unit #127 is cleaned up; close it",
+        ])
+
+    def test_probe_branch_of_an_issue_without_open_entry_is_left_over(self):
+        found = L.remote_leftovers(self.sessions(), self.remote(["probe/80-fix", "task/122-no-sudo"]))
+        self.assertEqual(found, [
+            "origin/probe/80-fix: no open entry has issue #80; delete the branch once its content is on the target branch",
+            "origin/task/122-no-sudo: no open entry has issue #122; delete the branch once its content is on the target branch",
+        ])
+
+    def test_branch_of_a_unit_in_progress_is_not_left_over(self):
+        entries = [entry(127, status="cleaned up"), dict(entry(127, status="on the train"))]
+        found = L.remote_leftovers(self.sessions(entries), self.remote(["task/127-split"], [(146, "task/127-split")]))
+        self.assertEqual(found, [])
+
+    def test_long_lived_branches_are_ignored(self):
+        found = L.remote_leftovers(self.sessions(), self.remote(["main", "release-1.2", "gh-pages"]))
+        self.assertEqual(found, [])
+
+    def test_train_branch_of_an_ended_segment_is_left_over(self):
+        segments = [segment("train/main/1", "checking", at(1)), segment("train/main/0", "landed", at(2), ended=at(1))]
+        found = L.remote_leftovers(self.sessions(segments=segments),
+                                   self.remote(["train/main/1", "train/main/0"], [(150, "train/main/1"),
+                                                                                  (149, "train/main/0")]))
+        self.assertEqual(found, [
+            "origin/train/main/0: no segment that has not ended holds it; delete the branch",
+            "pull request #149 on train/main/0: no segment that has not ended holds it; close it",
+        ])
+
+    def test_listing_errors_are_reported(self):
+        found = L.remote_leftovers(self.sessions(), dict(self.remote(), errors=["gh pr list failed: auth"]))
+        self.assertEqual(found, ["origin: gh pr list failed: auth"])
+
+    def test_load_lists_leftovers_from_the_remote(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
+            ledgers = pathlib.Path(root) / ".workflow" / "ledgers"
+            (ledgers / "eng").mkdir(parents=True)
+            (ledgers / "eng" / "session.json").write_text(json.dumps(dict(session(), session="eng", role="engineer")))
+            (ledgers / "eng" / "127.json").write_text(json.dumps(entry(127, status="cleaned up")))
+            asked = []
+
+            def remote(hosted):
+                asked.append(hosted)
+                return self.remote(["task/127-split"])
+
+            data = L.load(pathlib.Path(root), NOW, remote=remote)
+            self.assertEqual((asked, data["remote"]), ([False], [
+                "origin/task/127-split: unit #127 is cleaned up; delete the branch once its content is on the target branch"]))
+            self.assertEqual(L.load(pathlib.Path(root), NOW)["remote"], [])
+
+    def test_remote_state_reads_branches_from_git(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
+            origin, work = pathlib.Path(root) / "origin.git", pathlib.Path(root) / "work"
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+            subprocess.run(git + ["-C", str(work), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+            subprocess.run(["git", "-C", str(work), "remote", "add", "origin", str(origin)], check=True)
+            subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "main", "main:probe/80-fix"], check=True)
+            found = L.remote_state(work, hosted=False)
+            self.assertEqual(found, {"branches": ["main", "probe/80-fix"], "pull_requests": [], "errors": []})
+            self.assertIsNone(L.remote_state(pathlib.Path(root), hosted=False))
+
+
 class Trains(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")

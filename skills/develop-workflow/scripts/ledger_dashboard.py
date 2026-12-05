@@ -7,7 +7,8 @@
                                                   serve on another address than 127.0.0.1
     ledger_dashboard.py <project root> --trains   print the merge trains and their metrics as JSON
 
-The script only reads the ledgers. The format it checks is the one defined in
+The script only reads the ledgers and lists the remote's branches and open pull
+requests; it changes nothing. The format it checks is the one defined in
 references/ledger.md.
 """
 
@@ -17,9 +18,12 @@ import http.server
 import json
 import pathlib
 import math
+import re
 import socket
 import statistics
+import subprocess
 import sys
+import threading
 
 TEMPLATE = pathlib.Path(__file__).resolve().parent.parent / "assets" / "dashboard.html"
 PLACEHOLDER = "/*__LEDGER_DATA__*/null"
@@ -173,6 +177,12 @@ STALE_AFTER = {"engineer": datetime.timedelta(minutes=30), "architect": datetime
 INACTIVE_AFTER = datetime.timedelta(days=1)
 # A written time later than the reading by more than this is reported, and never taken as a write.
 CLOCK_SKEW = datetime.timedelta(minutes=5)
+# The live page lists the remote at most this often; each listing is a network call.
+REMOTE_EVERY = datetime.timedelta(minutes=5)
+REMOTE_TIMEOUT = 60
+# A work branch or probe branch, <type>/<issue number>-<short description>, and a train branch.
+UNIT_BRANCH = re.compile(r"^[a-z]+/(\d+)-")
+TRAIN_PREFIX = "train/"
 
 
 def entry_fields(entry):
@@ -463,7 +473,95 @@ def future_times(label, session, entries, segments, breaks, now):
     return problems
 
 
-def load(project, now=None):
+def remote_state(project, hosted):
+    """The remote's branches and, in hosted mode, its open pull requests; None without an origin."""
+    def run(command):
+        try:
+            done = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=REMOTE_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return None, f"{' '.join(command[:3])} failed: {error}"
+        if done.returncode != 0:
+            return None, f"{' '.join(command[:3])} failed: {done.stderr.strip() or done.returncode}"
+        return done.stdout, None
+
+    _, error = run(["git", "remote", "get-url", "origin"])
+    if error is not None:
+        return None
+    state = {"branches": [], "pull_requests": [], "errors": []}
+    output, error = run(["git", "ls-remote", "--heads", "origin"])
+    if error is not None:
+        state["errors"].append(error)
+    else:
+        state["branches"] = sorted(line.split("refs/heads/", 1)[1] for line in output.splitlines()
+                                   if "refs/heads/" in line)
+    if hosted:
+        output, error = run(["gh", "pr", "list", "--state", "open", "--limit", "1000",
+                             "--json", "number,headRefName"])
+        if error is not None:
+            state["errors"].append(error)
+        else:
+            try:
+                state["pull_requests"] = [{"number": item["number"], "head": item["headRefName"]}
+                                          for item in json.loads(output)]
+            except (ValueError, KeyError, TypeError) as error:
+                state["errors"].append(f"gh pr list gave unreadable output: {error}")
+    return state
+
+
+class RemoteCache:
+    """remote_state, listed again only when the last listing is older than REMOTE_EVERY."""
+
+    def __init__(self, project):
+        self.project, self.lock, self.when, self.hosted, self.state = project, threading.Lock(), None, None, None
+
+    def __call__(self, hosted):
+        with self.lock:
+            now = datetime.datetime.now().astimezone()
+            if self.when is None or hosted != self.hosted or now - self.when >= REMOTE_EVERY:
+                self.state, self.when, self.hosted = remote_state(self.project, hosted), now, hosted
+            return self.state
+
+
+def remote_leftovers(sessions, remote):
+    """What on the remote no open entry or running segment accounts for, as ledger.md "Reconciling" says."""
+    if not remote:
+        return []
+    statuses = {}
+    for s in sessions:
+        for e in s["entries"]:
+            if isinstance(e.get("issue"), int):
+                statuses.setdefault(e["issue"], set()).add(e.get("status"))
+    running = {g.get("train_branch") for s in sessions for g in s["segments"]
+               if not g.get("_archived") and g.get("status") not in ENDED}
+
+    def why(branch):
+        if branch.startswith(TRAIN_PREFIX):
+            return None if branch in running else "no segment that has not ended holds it"
+        match = UNIT_BRANCH.match(branch)
+        if not match:
+            return None
+        issue = int(match.group(1))
+        if issue not in statuses:
+            return f"no open entry has issue #{issue}"
+        if statuses[issue] == {"cleaned up"}:
+            return f"unit #{issue} is cleaned up"
+        return None
+
+    found = [f"origin: {error}" for error in remote.get("errors", [])]
+    for branch in remote.get("branches", []):
+        reason = why(branch)
+        if reason is not None:
+            then = "delete the branch" if branch.startswith(TRAIN_PREFIX) else \
+                "delete the branch once its content is on the target branch"
+            found.append(f"origin/{branch}: {reason}; {then}")
+    for pull in remote.get("pull_requests", []):
+        reason = why(pull["head"])
+        if reason is not None:
+            found.append(f"pull request #{pull['number']} on {pull['head']}: {reason}; close it")
+    return found
+
+
+def load(project, now=None, remote=None):
     """Collect every session's ledger under <project>/.workflow/ledgers/."""
     now = now or datetime.datetime.now().astimezone()
     root = project / ".workflow" / "ledgers"
@@ -516,11 +614,13 @@ def load(project, now=None):
                              "archived": archived, "history": history, "segments": train["segments"],
                              "breaks": train["breaks"], "problems": problems,
                              "activity": activity(session, entries, train["segments"], train["breaks"], now)})
+    hosted = any(e.get("mode") == "hosted" for s in sessions for e in s["entries"] + s["archived"])
     return {
         "project": project.name,
         "generated": now.isoformat(timespec="seconds"),
         "sessions": sessions,
         "trains": trains(sessions, now),
+        "remote": remote_leftovers(sessions, remote(hosted)) if remote else [],
     }
 
 
@@ -535,12 +635,14 @@ def page(data=None):
 
 
 def serve(project, host, port):
+    remote = RemoteCache(project)
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path in ("/", "/index.html"):
                 body, kind = page().encode("utf-8"), "text/html; charset=utf-8"
             elif self.path.split("?")[0] == "/data.json":
-                body = json.dumps(load(project), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(load(project, remote=remote), ensure_ascii=False).encode("utf-8")
                 kind = "application/json; charset=utf-8"
             else:
                 self.send_error(404)
@@ -586,7 +688,7 @@ def main():
         serve(project, args.host, args.port)
         return
 
-    data = load(project)
+    data = load(project, remote=None if args.trains else lambda hosted: remote_state(project, hosted))
     if args.trains:
         print(json.dumps(data["trains"], ensure_ascii=False, indent=2))
         return
@@ -595,7 +697,8 @@ def main():
     output.write_text(page(data), encoding="utf-8")
     problems = sum(len(s["problems"]) for s in data["sessions"])
     entries = sum(len(s["entries"]) for s in data["sessions"])
-    print(f"Wrote {output}: {len(data['sessions'])} sessions, {entries} entries, {problems} format problems")
+    print(f"Wrote {output}: {len(data['sessions'])} sessions, {entries} entries, {problems} format problems, "
+          f"{len(data['remote'])} left over on the remote")
 
 
 if __name__ == "__main__":
