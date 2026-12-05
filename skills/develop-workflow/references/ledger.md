@@ -184,7 +184,7 @@ One file per task and per unit, named `<issue number>.json`.
 | `branch` | string or null | The work branch. It keeps the name after the branch is deleted; `status` says whether the branch still exists |
 | `pull_request` | number or null | The number of the unit's open pull request: in platform mode its pull request, and with the merge train a pull request opened on the work branch, such as a draft to run the remote CI; `null` when there is none |
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
-| `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up` |
+| `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up`. `merged` holds from the push of the target branch until the unit's worktree and branch are gone, `cleaned up` from then on, whether or not its issue is closed yet |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
 | `waiting_for` | string or null | What it is waiting for now, or why it is queued, in a sentence or two; rewritten when the wait changes, never appended to, since the history is in git, the issue and the reports. A unit not started is queued only for a start condition its plan states (quoted), a conflict that makes rebasing a redo (described), or load (the measured numbers and computed capacity); never for a merge order or an upstream it can be cut from |
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |

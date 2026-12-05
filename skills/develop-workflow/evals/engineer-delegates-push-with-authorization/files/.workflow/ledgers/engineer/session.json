@@ -1,12 +1,21 @@
 {
-  "schema_version": 1,
+  "schema_version": 5,
   "session": "engineer",
   "role": "engineer",
   "project": "billing",
   "interaction": "unattended",
   "interaction_log": [],
   "pre_authorizations": [
-    {"words": "推送 main 和删除你自己推过的远端分支，长期有效", "source": "user, in session", "scope": "push main of example/billing after a segment lands, and delete the remote branches the engineer's work pushed there; until withdrawn", "time": "2026-11-27T18:40:02+0800"}
+    {
+      "words": "推送 main 和删除你自己推过的远端分支，长期有效",
+      "source": "user, in session",
+      "scope": "push main of example/billing after a segment lands, and delete the remote branches the engineer's work pushed there; until withdrawn",
+      "time": "2026-11-27T18:40:02+0800"
+    }
   ],
+  "repository": "example/billing",
+  "for_user": [],
+  "decisions": [],
+  "aligned": null,
   "updated": "2026-11-27T18:40:02+0800"
 }

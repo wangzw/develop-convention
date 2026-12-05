@@ -179,7 +179,10 @@ ask for the difference in one request:
   grant it as written. Items the project cannot need are left out, such as
   deploying where nothing is deployed.
 - The grants carried over until withdrawn are listed in the same request for
-  the user to confirm.
+  the user to confirm, each with the scope its entry records. A carried-over
+  grant covers only what its scope names: a foreseeable item it does not name,
+  such as acceptance verdicts where the scope names only filing, labeling and
+  closing issues, is asked for as a new item, not folded into the confirmation.
 - Even when nothing is missing, the carried-over grants the work relies on for
   outward or irreversible actions are put to the user to confirm in this
   session, so that the user's words are in it; a one-line confirmation is

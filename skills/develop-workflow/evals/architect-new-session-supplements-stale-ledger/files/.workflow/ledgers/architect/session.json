@@ -1,13 +1,27 @@
 {
-  "schema_version": 1,
+  "schema_version": 5,
   "session": "architect",
   "role": "architect",
   "project": "billing",
   "interaction": "interactive",
   "interaction_log": [],
   "pre_authorizations": [
-    {"words": "可以，加上并合进 main，推送", "source": "user, in session", "scope": "add /.workflow/ to .gitignore, merge it into main and push; that change only (issue #14, done)", "time": "2026-11-27T10:43:41+0800"},
-    {"words": "GitHub，长期授权", "source": "user, in session", "scope": "file, edit, comment on, label and close issues of the units the architect dispatches on example/billing; until withdrawn", "time": "2026-11-27T10:44:38+0800"}
+    {
+      "words": "可以，加上并合进 main，推送",
+      "source": "user, in session",
+      "scope": "add /.workflow/ to .gitignore, merge it into main and push; that change only (issue #14, done)",
+      "time": "2026-11-27T10:43:41+0800"
+    },
+    {
+      "words": "GitHub，长期授权",
+      "source": "user, in session",
+      "scope": "file, edit, comment on, label and close issues of the units the architect dispatches on example/billing; until withdrawn",
+      "time": "2026-11-27T10:44:38+0800"
+    }
   ],
+  "repository": "example/billing",
+  "for_user": [],
+  "decisions": [],
+  "aligned": null,
   "updated": "2026-11-27T10:50:22+0800"
 }

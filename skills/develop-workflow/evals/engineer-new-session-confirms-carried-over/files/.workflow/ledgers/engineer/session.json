@@ -1,13 +1,27 @@
 {
-  "schema_version": 1,
+  "schema_version": 5,
   "session": "engineer",
   "role": "engineer",
   "project": "billing",
   "interaction": "unattended",
   "interaction_log": [],
   "pre_authorizations": [
-    {"words": "推送 main 和删除你自己推过的远端分支，长期有效", "source": "user, in session", "scope": "push main of example/billing after a segment lands, and delete the remote branches the engineer's work pushed there; until withdrawn", "time": "2026-11-27T18:40:02+0800"},
-    {"words": "可以，加上并合进 main，推送", "source": "dispatcher architect, in the plan", "scope": "merge issue #14's change into main and push it", "time": "2026-11-27T10:49:45+0800"}
+    {
+      "words": "推送 main（段落地后，以及批准的修复或回退直接落到坏掉的 main 之后）、删除你自己推过的远端分支、在已知间歇性测试的 issue 下评论列车失败，长期有效",
+      "source": "user, in session",
+      "scope": "push main of example/billing after a segment lands and after an approved fix or revert lands directly on a broken main; delete the remote branches the engineer's work pushed there; comment a train run's failure on the issues of known intermittent tests in example/billing; until withdrawn",
+      "time": "2026-11-27T18:40:02+0800"
+    },
+    {
+      "words": "可以，加上并合进 main，推送",
+      "source": "dispatcher architect, in the plan",
+      "scope": "merge issue #14's change into main and push it",
+      "time": "2026-11-27T10:49:45+0800"
+    }
   ],
+  "repository": "example/billing",
+  "for_user": [],
+  "decisions": [],
+  "aligned": null,
   "updated": "2026-11-27T18:40:02+0800"
 }
