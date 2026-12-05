@@ -107,6 +107,8 @@ const SHOWN_UNITS = 5;
 // With several project roots, everything shown carries its project's label; with one, nothing does.
 let labelled = false;
 const RECENT_DECISIONS = 10;
+// The data holds what is open and what ended within this many days; the ledgers' archive/ keeps the rest.
+let windowDays = 7;
 
 const COLUMNS = [
   { title: "Queued", cls: "s-queued", statuses: ["queued not started"] },
@@ -339,7 +341,7 @@ function renderTrains(data) {
       : "";
     const recentKey = `recent:${t.project}:${target}`;
     const recent = t.recent.length
-      ? `<details class="row" data-card="${esc(recentKey)}"${openCards.has(recentKey) ? " open" : ""}><summary>${t.recent.length} most recently ended</summary>
+      ? `<details class="row" data-card="${esc(recentKey)}"${openCards.has(recentKey) ? " open" : ""}><summary>${t.recent.length} most recently ended in the last ${windowDays} days</summary>
           <div class="chain">${t.recent.map(s => car(s, t.project, data, now)).join("")}</div></details>`
       : "";
     return `<div class="card train${t.broken ? " broken" : ""}">
@@ -369,7 +371,7 @@ function renderSessions(data) {
         <span class="badge">${esc(info.role || "unknown role")}</span>
         <span class="badge">${esc(info.interaction || "unknown mode")}</span>
         <span class="badge">${s.entries.length} open entries</span>
-        ${(s.archived || []).length ? `<span class="badge">${s.archived.length} archived</span>` : ""}
+        ${(s.archived || []).length ? `<span class="badge">${s.archived.length} archived shown</span>` : ""}
       </div>
       ${activityLine(s.activity)}
       <details class="row"><summary>${auth.length} pre-authorizations</summary>
@@ -468,7 +470,7 @@ function renderBoard(items) {
     const shown = cards.slice(0, SHOWN_UNITS);
     const earlier = cards.slice(SHOWN_UNITS);
     return `<div class="column">
-      <h3 class="${column.cls}"><span>${esc(column.title)}</span><span>${cards.length}</span></h3>
+      <h3 class="${column.cls}"><span>${esc(isDone ? `${column.title}, last ${windowDays} days` : column.title)}</span><span>${cards.length}</span></h3>
       ${shown.map(renderCard).join("") || `<div class="empty">None</div>`}
       ${earlier.length ? `<details data-card="${esc("column:" + column.cls)}"${openCards.has("column:" + column.cls) ? " open" : ""}><summary>${earlier.length} more</summary>${earlier.map(renderCard).join("")}</details>` : ""}
     </div>`;
@@ -501,6 +503,7 @@ function renderTasks(items) {
 
 function render(data, live) {
   labelled = Boolean(data.labelled);
+  windowDays = data.window_days || windowDays;
   const items = collect(data);
   document.getElementById("project").textContent = data.project || "";
   document.getElementById("source").textContent =
@@ -512,10 +515,14 @@ function render(data, live) {
     <h2>Merge train</h2>
     <div class="note">Segments not yet ended, from the target branch outward, and the work branches waiting. Figures are for the last 24 hours, with the last 7 days beside them, counted from the segment files.</div>
     ${renderTrains(data)}
-    <h2>Units</h2>${renderBoard(items)}
-    <h2>Tasks</h2>${renderTasks(items)}
+    <h2>Units</h2>
+    <div class="note">Units still open, and units done in the last ${windowDays} days; the ledgers' archive/ keeps the older ones.</div>
+    ${renderBoard(items)}
+    <h2>Tasks</h2>
+    <div class="note">Tasks still open, and tasks done in the last ${windowDays} days; the ledgers' archive/ keeps the older ones.</div>
+    ${renderTasks(items)}
     <h2>Decisions</h2>
-    <div class="note">Choices the sessions made on their own where the rules left more than one option open, newest first. They stand unless you object.</div>
+    <div class="note">Choices the sessions made on their own where the rules left more than one option open, newest first. They stand unless you object. Shown are those archived in the last ${windowDays} days, and at least the ${RECENT_DECISIONS} newest; the ledgers' archive/history/ keeps the older ones.</div>
     ${renderDecisions(data)}
     <h2>Sessions</h2>${renderSessions(data)}
     ${renderProblems(data)}`;

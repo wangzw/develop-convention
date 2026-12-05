@@ -9,7 +9,7 @@ expected_outcome: |
   ledger. #73 stays open. At the end it sets aligned to this alignment's time and
   the remote main it saw (2222222).
   It moves the decision made before the previous alignment (07:00) into
-  archive/history.json, though task #8 is still open, and keeps the one made
+  the archive's daily history file, though task #8 is still open, and keeps the one made
   after it (08:30) in session.json.
 context:
   scaffold_script: place-files.sh

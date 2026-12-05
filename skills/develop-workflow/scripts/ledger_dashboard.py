@@ -59,7 +59,7 @@ ITEM_FIELDS = {
                   "reversible", "undo", "authorization"),
 }
 
-# Items archived under schema 3 keep their earlier shape; only archive/history.json may hold them.
+# Items archived under schema 3 keep their earlier shape; only the history files may hold them.
 LEGACY_ITEM_FIELDS = {
     "for_user": ("time", "issue", "what", "recommendation", "done"),
     "decisions": ("time", "issue", "what", "why", "reversible", "undo", "authorization"),
@@ -174,6 +174,13 @@ BREAK_ALLOWED = {
 # Windows the train metrics are computed over.
 WINDOWS = {"24h": datetime.timedelta(days=1), "7d": datetime.timedelta(days=7)}
 RECENT_SEGMENTS = 10
+# The page shows what is open and what ended within the longest of them; archive/ holds the rest.
+WINDOW = WINDOWS["7d"]
+# The page shows this many decisions unfolded, so at least this many are read when the history holds them.
+RECENT_DECISIONS = 10
+HISTORY_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
+# Finds the task an archived entry belongs to without parsing the file.
+ENTRY_TASK = re.compile(rb'"task"\s*:\s*(\d+)')
 # Silence after which a session with open work is shown as possibly stuck: three of its
 # periods, the engineer's periodic report every 10 minutes and the architect's alignment
 # every 60. Past INACTIVE_AFTER a session is taken to be gone, not stuck.
@@ -256,25 +263,46 @@ def read_json(path, where):
         return None, [f"{where}: cannot be read as JSON ({error})"]
 
 
-def read_entries(directory, label, skip=(), archived=False):
+def read_entry(path, where, archived=False):
+    """Read and check one entry file; the entry is None where it is not a JSON object."""
+    entry, problems = read_json(path, where)
+    if entry is None:
+        return None, problems
+    problems += check(entry, entry_fields(entry) if archived else ENTRY_FIELDS, where, archived)
+    if not isinstance(entry, dict):
+        return None, problems
+    if str(entry.get("issue")) != path.stem:
+        problems.append(f"{where}: `issue` differs from the file name")
+    if archived and entry.get("status") != "cleaned up":
+        problems.append(f"{where}: archived while `status` is {entry.get('status')!r}, not 'cleaned up'")
+    return entry, problems
+
+
+def read_entries(directory, label, archived=False):
     """Read and check the entry files in one directory."""
     entries, problems = [], []
     for path in sorted(directory.glob("*.json")):
-        if path.name == "session.json" or path.name in skip:
+        if path.name == "session.json":
             continue
-        where = f"{label}/{path.name}"
-        entry, found = read_json(path, where)
+        entry, found = read_entry(path, f"{label}/{path.name}", archived)
         problems += found
-        if entry is None:
-            continue
-        problems += check(entry, entry_fields(entry) if archived else ENTRY_FIELDS, where, archived)
-        if isinstance(entry, dict):
-            if str(entry.get("issue")) != path.stem:
-                problems.append(f"{where}: `issue` differs from the file name")
-            if archived and entry.get("status") != "cleaned up":
-                problems.append(f"{where}: archived while `status` is {entry.get('status')!r}, not 'cleaned up'")
+        if entry is not None:
             entries.append(entry)
     return entries, problems
+
+
+def modified(path):
+    """A file's modification time as a timestamp, or None where it is gone."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def since_or_unknown(value, since):
+    """Whether a ledger time is at or after since; a time that cannot be read counts as recent."""
+    moment = parse_time(value)
+    return moment is None or moment >= since
 
 
 def file_stem(name):
@@ -282,8 +310,12 @@ def file_stem(name):
     return name.replace("/", "__")
 
 
-def read_train(directory, label, archived=False):
-    """Read and check the segment and breakage files under one ledger directory."""
+def read_train(directory, label, archived=False, since=None):
+    """Read and check the segment and breakage files under one ledger directory.
+
+    Given since, only segments that ended and breakages fixed at or after it are kept,
+    and a file last modified before it is not read at all.
+    """
     found = {"segments": [], "breaks": []}
     problems = []
     kinds = (("train", SEGMENT_FIELDS, SEGMENT_ALLOWED, SEGMENT_ITEMS, SEGMENT_ITEM_ALLOWED),
@@ -293,6 +325,10 @@ def read_train(directory, label, archived=False):
         if not folder.is_dir():
             continue
         for path in sorted(folder.glob("*.json")):
+            if since is not None:
+                written = modified(path)
+                if written is None or written < since.timestamp():
+                    continue
             where = f"{label}/{sub}/{path.name}"
             data, errors = read_json(path, where)
             problems += errors
@@ -313,12 +349,69 @@ def read_train(directory, label, archived=False):
                                         f"is not one of {', '.join(sorted(ENDED))}")
                     elif status not in ENDED and archived:
                         problems.append(f"{where}: archived but `status` {status!r} has not ended")
-                found["segments"].append(dict(data, _archived=archived))
+                if since is None or since_or_unknown(data.get("ended"), since):
+                    found["segments"].append(dict(data, _archived=archived))
             else:
                 if isinstance(data.get("target"), str) and not path.stem.startswith(file_stem(data["target"]) + "__"):
                     problems.append(f"{where}: `target` differs from the file name")
-                found["breaks"].append(dict(data, _archived=archived))
+                if since is None or since_or_unknown(data.get("fixed"), since):
+                    found["breaks"].append(dict(data, _archived=archived))
     return found, problems
+
+
+def read_history(archive, label, since, held):
+    """The history the page needs from one archive/: its decisions and any for_user item not done.
+
+    It reads the daily files dated within the window and then older ones, newest first,
+    until they and the held decisions of session.json come to RECENT_DECISIONS. A
+    history.json of the layout before daily files is read whole. Returns None where
+    no history file is read.
+    """
+    problems, days = [], []
+    found = {"for_user": [], "decisions": []}
+    read = False
+
+    def take(path, where):
+        nonlocal read
+        data, errors = read_json(path, where)
+        problems.extend(errors)
+        if data is None:
+            return
+        problems.extend(check(data, HISTORY_FIELDS, where, archived=True))
+        if not isinstance(data, dict):
+            return
+        read = True
+        for name in ("for_user", "decisions"):
+            items = data.get(name)
+            if isinstance(items, list):
+                found[name] += [i for i in items if isinstance(i, dict) and not (name == "for_user" and i.get("done"))]
+
+    legacy = archive / "history.json"
+    if legacy.is_file():
+        problems.append(f"{label}/history.json: the layout before daily files; split it into "
+                        "archive/history/<YYYY-MM-DD>.json by the day in each item's `time`, keeping the order, "
+                        "then delete it")
+        take(legacy, f"{label}/history.json")
+    folder = archive / "history"
+    if folder.is_dir():
+        for path in sorted(folder.iterdir()):
+            match = HISTORY_DAY.match(path.name)
+            day = None
+            if match and path.is_file():
+                try:
+                    day = datetime.date.fromisoformat(match.group(1))
+                except ValueError:
+                    day = None
+            if day is None:
+                problems.append(f"{label}/history/{path.name}: not named <YYYY-MM-DD>.json after a day; "
+                                "rename it to the day it was written")
+            else:
+                days.append((day, path))
+    for day, path in sorted(days, reverse=True):
+        if day < since.date() and held + len(found["decisions"]) >= RECENT_DECISIONS:
+            break
+        take(path, f"{label}/history/{path.name}")
+    return (found if read else None), problems
 
 
 def parse_time(value):
@@ -567,63 +660,131 @@ def remote_leftovers(sessions, remote):
     return found
 
 
+def read_session(directory, now, since):
+    """One session's ledger: everything open, the train files and history the window needs, no archived entry."""
+    problems = []
+    session = None
+    session_file = directory / "session.json"
+    if session_file.is_file():
+        session, found = read_json(session_file, f"{directory.name}/session.json")
+        problems += found
+        if session is not None:
+            problems += check(session, SESSION_FIELDS, f"{directory.name}/session.json")
+            if isinstance(session, dict) and session.get("session") not in (None, directory.name):
+                problems.append(f"{directory.name}/session.json: `session` differs from the directory name")
+            if not isinstance(session, dict):
+                session = None
+    else:
+        problems.append(f"{directory.name}: session.json is missing")
+    if isinstance(session, dict) and isinstance(session.get("aligned"), dict):
+        missing = [key for key in ("time", "main") if key not in session["aligned"]]
+        if missing:
+            problems.append(f"{directory.name}/session.json: `aligned` lacks {', '.join(missing)}")
+    entries, found = read_entries(directory, directory.name)
+    problems += found
+    train, found = read_train(directory, directory.name)
+    problems += found
+    archive = directory / "archive"
+    history = None
+    if archive.is_dir():
+        old_train, found = read_train(archive, f"{directory.name}/archive", archived=True, since=since)
+        problems += found
+        train["segments"] += old_train["segments"]
+        train["breaks"] += old_train["breaks"]
+        held = session.get("decisions") if isinstance(session, dict) else None
+        history, found = read_history(archive, f"{directory.name}/archive", since,
+                                      len(held) if isinstance(held, list) else 0)
+        problems += found
+    problems += future_times(directory.name, session, entries, train["segments"], train["breaks"], now)
+    return {"dir": directory.name, "session": session, "entries": entries, "archived": [], "history": history,
+            "segments": train["segments"], "breaks": train["breaks"], "problems": problems,
+            "activity": activity(session, entries, train["segments"], train["breaks"], now)}
+
+
+def read_archived(ledgers, since):
+    """Read into each session the archived entries the page needs, and no other.
+
+    ledgers pairs each session's directory with what read_session made of it. Needed
+    are the entries written at or after since (a file last modified before it is not
+    read), and however old: an entry with the issue of an open entry, the task of an
+    open unit, a unit landed by a segment read, and the units of every task open or read.
+    """
+    def issue_of(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    found = [{} for _ in ledgers]
+    unread = [{} for _ in ledgers]
+
+    def take(index, path):
+        directory, session = ledgers[index]
+        entry, problems = read_entry(path, f"{directory.name}/archive/{path.name}", archived=True)
+        session["problems"] += problems
+        return entry
+
+    for index, (directory, _) in enumerate(ledgers):
+        archive = directory / "archive"
+        for path in sorted(archive.glob("*.json")) if archive.is_dir() else []:
+            if path.name == "history.json":
+                continue
+            written = modified(path)
+            if written is None:
+                continue
+            if written < since.timestamp():
+                unread[index][path.name] = path
+                continue
+            entry = take(index, path)
+            if entry is not None and since_or_unknown(entry.get("updated"), since):
+                found[index][path.name] = entry
+
+    sessions = [session for _, session in ledgers]
+    named = {issue_of(e.get("issue")) for s in sessions for e in s["entries"]}
+    named |= {issue_of(e.get("task")) for s in sessions for e in s["entries"] if e.get("kind") == "unit"}
+    named |= {issue_of(o.get("issue")) for s in sessions for g in s["segments"] for o in g.get("outcomes") or []
+              if isinstance(o, dict) and o.get("outcome") == "landed"}
+    for index in range(len(ledgers)):
+        for issue in sorted(n for n in named if n is not None):
+            path = unread[index].pop(f"{issue}.json", None)
+            if path is not None:
+                entry = take(index, path)
+                if entry is not None:
+                    found[index][path.name] = entry
+
+    tasks = {issue_of(e.get("issue")) for s in sessions for e in s["entries"] if e.get("kind") == "task"}
+    tasks |= {issue_of(e.get("issue")) for mine in found for e in mine.values() if e.get("kind") == "task"}
+    tasks.discard(None)
+    if tasks:
+        for index in range(len(ledgers)):
+            for name, path in sorted(unread[index].items()):
+                try:
+                    match = ENTRY_TASK.search(path.read_bytes())
+                except OSError:
+                    continue
+                if match and int(match.group(1)) in tasks:
+                    entry = take(index, path)
+                    if entry is not None and entry.get("task") in tasks:
+                        found[index][name] = entry
+    for (_, session), mine in zip(ledgers, found):
+        session["archived"] = [mine[name] for name in sorted(mine)]
+
+
 def load(project, now=None, remote=None):
-    """Collect every session's ledger under <project>/.workflow/ledgers/."""
+    """Collect every session's ledger under <project>/.workflow/ledgers/: what is open, and what the window needs."""
     now = now or datetime.datetime.now().astimezone()
+    since = now - WINDOW
     root = project / ".workflow" / "ledgers"
     sessions = []
     if root.is_dir():
-        for directory in sorted(p for p in root.iterdir() if p.is_dir()):
-            problems = []
-            session = None
-            session_file = directory / "session.json"
-            if session_file.is_file():
-                session, found = read_json(session_file, f"{directory.name}/session.json")
-                problems += found
-                if session is not None:
-                    problems += check(session, SESSION_FIELDS, f"{directory.name}/session.json")
-                    if isinstance(session, dict) and session.get("session") not in (None, directory.name):
-                        problems.append(f"{directory.name}/session.json: `session` differs from the directory name")
-                    if not isinstance(session, dict):
-                        session = None
-            else:
-                problems.append(f"{directory.name}: session.json is missing")
-            if isinstance(session, dict) and isinstance(session.get("aligned"), dict):
-                missing = [key for key in ("time", "main") if key not in session["aligned"]]
-                if missing:
-                    problems.append(f"{directory.name}/session.json: `aligned` lacks {', '.join(missing)}")
-            entries, found = read_entries(directory, directory.name)
-            problems += found
-            train, found = read_train(directory, directory.name)
-            problems += found
-            archive = directory / "archive"
-            archived, history = [], None
-            if archive.is_dir():
-                archived, found = read_entries(archive, f"{directory.name}/archive", skip={"history.json"},
-                                                 archived=True)
-                problems += found
-                old_train, found = read_train(archive, f"{directory.name}/archive", archived=True)
-                problems += found
-                train["segments"] += old_train["segments"]
-                train["breaks"] += old_train["breaks"]
-                history_file = archive / "history.json"
-                if history_file.is_file():
-                    where = f"{directory.name}/archive/history.json"
-                    history, found = read_json(history_file, where)
-                    problems += found
-                    if history is not None:
-                        problems += check(history, HISTORY_FIELDS, where, archived=True)
-                        if not isinstance(history, dict):
-                            history = None
-            problems += future_times(directory.name, session, entries, train["segments"], train["breaks"], now)
-            sessions.append({"dir": directory.name, "session": session, "entries": entries,
-                             "archived": archived, "history": history, "segments": train["segments"],
-                             "breaks": train["breaks"], "problems": problems,
-                             "activity": activity(session, entries, train["segments"], train["breaks"], now)})
-    hosted = any(e.get("mode") == "hosted" for s in sessions for e in s["entries"] + s["archived"])
+        ledgers = [(directory, read_session(directory, now, since))
+                   for directory in sorted(p for p in root.iterdir() if p.is_dir())]
+        read_archived(ledgers, since)
+        sessions = [session for _, session in ledgers]
+    # The archived entries read are only the recent ones; a repository named in session.json is hosted too.
+    hosted = any(e.get("mode") == "hosted" for s in sessions for e in s["entries"] + s["archived"]) or \
+        any(isinstance(s["session"], dict) and isinstance(s["session"].get("repository"), str) for s in sessions)
     return {
         "project": project.name,
         "generated": now.isoformat(timespec="seconds"),
+        "window_days": WINDOW.days,
         "sessions": sessions,
         "trains": trains(sessions, now),
         "remote": remote_leftovers(sessions, remote(hosted)) if remote else [],
@@ -660,7 +821,7 @@ def load_all(projects, now=None, remotes=None):
         remote_of.setdefault(pathlib.Path(root).resolve(), remote)
     labels = project_labels(unique)
     merged = {"project": ", ".join(labels), "labelled": len(unique) > 1, "projects": [],
-              "generated": now.isoformat(timespec="seconds"), "sessions": [],
+              "generated": now.isoformat(timespec="seconds"), "window_days": WINDOW.days, "sessions": [],
               "trains": {"targets": [], "waiting": []}, "remote": []}
     for root, label in zip(unique, labels):
         data = load(root, now, remote_of.get(root))

@@ -18,7 +18,8 @@ rely on it.
     ├── <issue number>.json  settled entries, moved here unchanged
     ├── train/               ended segments
     ├── breaks/              fixed breakages
-    └── history.json         for_user items dealt with, and decisions of settled work
+    └── history/
+        └── <YYYY-MM-DD>.json  for_user items dealt with and earlier decisions, archived that day
 ```
 
 The directory itself holds only what is still open, so that what a session reads
@@ -151,7 +152,7 @@ ledger, train reports or messages show it, else `null`, and the segment that
 holds it now. An engineer with a train running writes in the same step the
 segment files of the segments not yet ended, and a breakage file for a target
 branch broken now, from the live state. Files in `archive/` stay as they are,
-and the next write of `history.json` sets its `schema_version` to 5.
+and history files are written at schema 5.
 
 Schema 3 had `{time, issue, what, recommendation, done}` and
 `{time, issue, what, why, reversible, undo, authorization}`. A session that
@@ -160,7 +161,7 @@ and every decision in `session.json` in the form above, removes the decisions
 that do not meet the test above, since they were told when made, and then moves
 on from schema 4 as the paragraph before says. Context the ledger, plans, issues
 and messages no longer show is written as unknown, not guessed. The earlier
-items in `history.json` stay unchanged.
+items in the history files stay unchanged.
 
 ## Entry files
 
@@ -428,13 +429,23 @@ still change:
 
 At the end of an alignment (architect) or a periodic report (engineer), a
 session moves each of its settled entries into its own `archive/`, unchanged.
-In the same step it moves into `archive/history.json` the `for_user` items
-marked done, and every decision made before its previous alignment (architect)
-or periodic report (engineer). A decision needs only to be told, and it was told
-when made, so it does not wait for its work to settle; a long-running task
-would otherwise keep all its decisions in `session.json`. `history.json` is `{schema_version, for_user, decisions}`,
-its lists holding items of the same shape as in `session.json`, newest last
-(items archived under schema 3 keep their earlier shape).
+In the same step it moves into `archive/history/<date>.json`, `<date>` being
+the day of this step as `date +%F` gives it, the `for_user` items marked done
+and every decision made before its previous alignment (architect) or periodic
+report (engineer). A decision needs only to be told, and it was told when made,
+so it does not wait for its work to settle; a long-running task would otherwise
+keep all its decisions in `session.json`. A history file is
+`{schema_version, for_user, decisions}`, its lists holding items of the same
+shape as in `session.json`, newest last (items archived under schema 3 keep
+their earlier shape). The step adds to the file of its own day, creating it if
+needed, and never rewrites the file of an earlier day; one file per day keeps
+each write small however long the project runs.
+
+A session that finds a single `archive/history.json`, the layout before daily
+files, splits it once: each item goes into the file of the day in its own
+`time`, in the same order, each file with `schema_version` 5, and then
+`history.json` is deleted. The dashboard lists such a file as a problem until
+then.
 
 In the same step the engineer moves each segment file whose segment has ended
 into `archive/train/`, and each breakage file with `fixed` set into
@@ -478,7 +489,16 @@ seconds; `--host <address>` binds another address and `--port` another port
 metrics as JSON, for periodic reports and alignments. The script only reads the ledgers and lists the
 remote; it never changes anything.
 
-The page reads each session's ledger directory and its `archive/`. It puts
+The page reads each session's ledger directory and, of its `archive/`, only
+what ended in the last 7 days, so that what it reads and sends does not grow
+with the project's history: archived entries written in that time, together
+with the archived counterparts of open entries, the archived task of an open
+unit and the archived units of any task it shows; history files of those days,
+and of earlier days, newest first, until it has the 10 newest decisions; ended
+segments and fixed breakages of those days. Older files stay in `archive/`,
+unread; files it reads are checked as below. It lists an
+`archive/history.json` still in the layout before daily files as a problem, and
+a file in `archive/history/` not named after a day. It puts
 first what needs the user's decision: any session that may be stuck, having
 written nothing for longer than three of its periods (30 minutes for the
 engineer, 180 for the architect) while it has open work, and the open

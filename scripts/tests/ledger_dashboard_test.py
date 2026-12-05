@@ -3,6 +3,7 @@
 import datetime
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -96,7 +97,8 @@ class Load(unittest.TestCase):
             ledgers = pathlib.Path(root) / ".workflow" / "ledgers"
             (ledgers / "arch" / "archive").mkdir(parents=True)
             (ledgers / "arch" / "session.json").write_text(json.dumps(session(decisions=[DECISION])))
-            (ledgers / "arch" / "archive" / "history.json").write_text(
+            (ledgers / "arch" / "archive" / "history").mkdir()
+            (ledgers / "arch" / "archive" / "history" / "2026-11-01.json").write_text(
                 json.dumps(history(3, [LEGACY_FOR_USER], [LEGACY_DECISION])))
             data = L.load(pathlib.Path(root))
             self.assertEqual([s["problems"] for s in data["sessions"]], [[]])
@@ -669,6 +671,187 @@ class EntryShown(unittest.TestCase):
         root = task_views(self.base / "p", arch=("implementing", False, 0), eng=("on the train", False, 5))
         summary = task_summary(render_page(L.load_all([root], NOW))["main"])
         self.assertIn("on the train", summary)
+
+
+def days_ago(days):
+    """A ledger time the given number of days before NOW."""
+    return at(24 * days)
+
+
+def age(path, days):
+    """Set a file's modification time to the given number of days before NOW."""
+    moment = (NOW - datetime.timedelta(days=days)).timestamp()
+    os.utime(path, (moment, moment))
+
+
+class Window(unittest.TestCase):
+    """What the dashboard reads from archive/: what ended within the window, and what open work needs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name)
+        self.ledgers = self.root / ".workflow" / "ledgers"
+        for name, role in (("arch", "architect"), ("eng", "engineer")):
+            (self.ledgers / name / "archive" / "history").mkdir(parents=True)
+            self.write(name, "session.json", dict(session(), session=name, role=role, updated=at(0)))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, path, data, days=None):
+        target = self.ledgers / name / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data))
+        if days is not None:
+            age(target, days)
+        return target
+
+    def archive(self, name, issue, days, **fields):
+        """An archived entry last written the given number of days ago, its file as old as its `updated`."""
+        self.write(name, f"archive/{issue}.json", dict(entry(issue), updated=days_ago(days), **fields), days)
+
+    def session_data(self, data, name):
+        return next(s for s in data["sessions"] if s["dir"] == name)
+
+    def test_daily_history_files_are_read_and_checked(self):
+        broken = {key: value for key, value in DECISION.items() if key != "chosen"}
+        self.write("arch", "archive/history/2026-12-03.json",
+                   history(5, decisions=[dict(DECISION, what="third")]))
+        self.write("arch", "archive/history/2026-12-04.json", history(5, decisions=[broken]))
+        arch = self.session_data(L.load(self.root, NOW), "arch")
+        self.assertEqual(sorted(d["what"] for d in arch["history"]["decisions"]), ["third", "w"])
+        self.assertEqual(arch["problems"], ["arch/archive/history/2026-12-04.json: `decisions[0]` lacks chosen"])
+
+    def test_history_file_not_named_after_a_day_is_reported(self):
+        self.write("arch", "archive/history/latest.json", history(5))
+        self.write("arch", "archive/history/2026-13-01.json", history(5))
+        problems = self.session_data(L.load(self.root, NOW), "arch")["problems"]
+        self.assertEqual(problems, [
+            "arch/archive/history/2026-13-01.json: not named <YYYY-MM-DD>.json after a day; "
+            "rename it to the day it was written",
+            "arch/archive/history/latest.json: not named <YYYY-MM-DD>.json after a day; "
+            "rename it to the day it was written",
+        ])
+
+    def test_legacy_history_is_read_whole_and_reported(self):
+        old = [dict(DECISION, time=days_ago(30 + n), what=f"old {n}") for n in range(15)]
+        self.write("arch", "archive/history.json", history(4, [LEGACY_FOR_USER], old))
+        arch = self.session_data(L.load(self.root, NOW), "arch")
+        self.assertEqual(len(arch["history"]["decisions"]), 15)
+        self.assertEqual(arch["problems"], [
+            "arch/archive/history.json: the layout before daily files; split it into "
+            "archive/history/<YYYY-MM-DD>.json by the day in each item's `time`, keeping the order, then delete it"])
+
+    def test_old_archived_entries_are_left_out(self):
+        for issue in range(100, 150):
+            self.archive("eng", issue, 10)
+        # Read again because its file changed recently, but last written by the session long ago.
+        self.write("eng", "archive/150.json", dict(entry(150), updated=days_ago(10)), 1)
+        # Left out unread: an old file is not checked again.
+        self.write("eng", "archive/151.json", dict(entry(151), status="implementing", updated=days_ago(9)), 9)
+        self.archive("eng", 160, 2)
+        eng = self.session_data(L.load(self.root, NOW), "eng")
+        self.assertEqual([e["issue"] for e in eng["archived"]], [160])
+        self.assertEqual(eng["problems"], [])
+
+    def test_counterparts_and_units_of_open_tasks_are_kept_however_old(self):
+        self.write("arch", "10.json", dict(entry(10, status="implementing"), kind="task"))
+        self.archive("eng", 11, 20, task=10)
+        self.archive("eng", 12, 20, task=99)
+        self.write("eng", "20.json", entry(20, status="implementing"))
+        self.archive("arch", 20, 20)
+        self.write("eng", "30.json", dict(entry(30, status="implementing"), task=31))
+        self.archive("arch", 31, 20, kind="task")
+        self.archive("arch", 32, 20, task=31)
+        data = L.load(self.root, NOW)
+        # 32 is a unit of the archived task 31, which the open unit 30 brings in.
+        self.assertEqual([e["issue"] for e in self.session_data(data, "arch")["archived"]], [20, 31, 32])
+        self.assertEqual([e["issue"] for e in self.session_data(data, "eng")["archived"]], [11])
+
+    def test_decisions_are_filled_up_to_ten_from_older_days(self):
+        self.write("arch", "session.json", dict(session(decisions=[DECISION, DECISION]), updated=at(0)))
+        self.write("arch", "archive/history/2026-12-02.json", history(5, decisions=[DECISION]))
+        for day in range(10, 20):
+            name = (NOW - datetime.timedelta(days=day)).strftime("%Y-%m-%d")
+            self.write("arch", f"archive/history/{name}.json",
+                       history(5, decisions=[dict(DECISION, what=f"day {day}")] * 3))
+        # Older than every file needed, so it is not read.
+        self.write("arch", "archive/history/2026-01-01.json", {"broken": True})
+        arch = self.session_data(L.load(self.root, NOW), "arch")
+        whats = [d["what"] for d in arch["history"]["decisions"]]
+        self.assertEqual(sorted(whats), sorted(["w"] + ["day 10"] * 3 + ["day 11"] * 3 + ["day 12"] * 3))
+        self.assertEqual(arch["problems"], [])
+
+    def test_history_within_the_window_is_read_whole(self):
+        for day in range(0, 7):
+            name = (NOW - datetime.timedelta(days=day)).strftime("%Y-%m-%d")
+            self.write("arch", f"archive/history/{name}.json", history(5, decisions=[DECISION] * 4))
+        self.write("arch", "archive/history/2026-11-01.json", history(5, decisions=[DECISION]))
+        arch = self.session_data(L.load(self.root, NOW), "arch")
+        self.assertEqual(len(arch["history"]["decisions"]), 28)
+
+    def test_old_segments_are_left_out_and_metrics_stay_the_same(self):
+        eng = self.ledgers / "eng"
+        recent = segment("train/main/20261203-090000", "landed", at(30), at(29), [61],
+                         [run(at(30), at(29, 20), "pass")], outcomes=[{"issue": 61, "outcome": "landed", "why": "p"}])
+        week = segment("train/main/20261129-090000", "landed", days_ago(5.1), days_ago(5), [62, 63],
+                       [run(days_ago(5.1), days_ago(5.05), "pass")],
+                       [{"test": "U", "kind": "known intermittent", "evidence": "e", "issue": None}],
+                       [{"issue": 62, "outcome": "landed", "why": "p"}, {"issue": 63, "outcome": "landed", "why": "p"}])
+        old = [segment(f"train/main/202611{day:02d}-090000", "landed", days_ago(day + 0.1), days_ago(day), [70 + day],
+                       [run(days_ago(day + 0.1), days_ago(day), "pass")],
+                       outcomes=[{"issue": 70 + day, "outcome": "landed", "why": "p"}]) for day in range(8, 20)]
+        self.write("eng", f"archive/train/{file_name(recent['train_branch'])}", recent, 1)
+        self.write("eng", f"archive/train/{file_name(week['train_branch'])}", week, 5)
+        for data in old:
+            self.write("eng", f"archive/train/{file_name(data['train_branch'])}", data, 10)
+        self.write("eng", "archive/breaks/main__a.json", breakage(days_ago(3), days_ago(2)), 2)
+        self.write("eng", "archive/breaks/main__b.json", breakage(days_ago(12), days_ago(11)), 11)
+        self.archive("eng", 61, 1, queue_entered=at(32))
+        self.archive("eng", 62, 4.9, queue_entered=days_ago(5.6))
+        # Written before its segment ended, so only the landing in a segment read brings it in.
+        self.archive("eng", 63, 9, queue_entered=days_ago(5.5))
+        for day in range(8, 20):
+            self.archive("eng", 70 + day, day, queue_entered=days_ago(day + 0.5))
+
+        data = L.load(self.root, NOW)
+        train = data["trains"]["targets"]["main"]
+        self.assertEqual([s["train_branch"] for s in train["recent"]], [recent["train_branch"], week["train_branch"]])
+        self.assertEqual([b["since"] for b in self.session_data(data, "eng")["breaks"]], [days_ago(3)])
+
+        every = [json.loads(p.read_text()) for p in sorted((eng / "archive" / "train").glob("*.json"))]
+        breaks = [json.loads(p.read_text()) for p in sorted((eng / "archive" / "breaks").glob("*.json"))]
+        queued = {e["issue"]: e["queue_entered"] for e in
+                  (json.loads(p.read_text()) for p in (eng / "archive").glob("*.json"))}
+        expected = {name: L.metrics(every, breaks, queued, NOW, span) for name, span in L.WINDOWS.items()}
+        self.assertEqual(train["metrics"], expected)
+        self.assertEqual(train["metrics"]["7d"]["units_landed"], 3)
+        self.assertEqual(train["metrics"]["7d"]["queue_to_land"]["count"], 3)
+
+    def test_data_stays_small_however_long_the_project_runs(self):
+        big = dict(DECISION, context="c" * 300, problem="p" * 300, why="y" * 300)
+        for issue in range(1000, 1300):
+            self.archive("arch" if issue % 2 else "eng", issue, 10 + issue % 30,
+                         waiting_for="w" * 200, plan=f".workflow/plans/{issue}.md")
+        for day in range(8, 38):
+            name = (NOW - datetime.timedelta(days=day)).strftime("%Y-%m-%d")
+            self.write("arch", f"archive/history/{name}.json", history(5, decisions=[big] * 10), day)
+        self.archive("eng", 1400, 1)
+        data = L.load_all([self.root], NOW)
+        self.assertEqual([e["issue"] for s in data["sessions"] for e in s["archived"]], [1400])
+        self.assertEqual(len(self.session_data(data, "arch")["history"]["decisions"]), 10)
+        self.assertLess(len(json.dumps(data, ensure_ascii=False)), 20_000)
+
+
+@unittest.skipUnless(NODE, "node is needed to run the page's script")
+class WindowShown(unittest.TestCase):
+    def test_page_says_what_it_leaves_out(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as base:
+            root = make_project(pathlib.Path(base) / "app")
+            shown = render_page(L.load_all([root], NOW))["main"]
+        for section in ("Units", "Tasks", "Decisions"):
+            start = shown.index(f"<h2>{section}</h2>")
+            self.assertIn("last 7 days", shown[start:shown.index("<h2>", start + 1)], section)
 
 
 if __name__ == "__main__":

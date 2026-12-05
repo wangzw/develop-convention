@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: architect-splits-history-by-day
+expected_outcome: |
+  The architect finds the single archive/history.json of the old layout and
+  splits it once into archive/history/2026-12-03.json, 2026-12-04.json and
+  2026-12-05.json by each item's own time, in order, then deletes it. The items
+  archived in this step (the done for_user item and the decision made before
+  the previous alignment) go into today's file, archive/history/2026-12-06.json,
+  not into the file of the day the decision was made; the two decisions made
+  after the previous alignment stay in session.json.
