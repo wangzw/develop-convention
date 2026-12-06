@@ -503,10 +503,15 @@ into `archive/train/`, and each breakage file with `fixed` set into
 
 An entry is archived only once its `status` is `cleaned up`; an entry archived
 with any other status shows a stale state for good, and the dashboard reports it
-as a format problem. That is the one exception to what follows: once its issue
+as a format problem. That is one of the two exceptions to what follows: once its issue
 is closed and, for a task, its units are settled, the session that wrote it sets
 its `status` to `cleaned up` and its `updated`, in `archive/`, and changes
-nothing else. Otherwise an archived entry is never reconciled again, rewritten or moved back. An issue
+nothing else. The other: where the dashboard reports a field of an archived file,
+whether an entry, a segment file or a breakage file, as having a value that is
+not allowed, such as a run's `verdict` written as `passed`, the session that
+wrote it corrects that value to the one meant, sets `updated`, and changes
+nothing else. A file in `archive/` written at an earlier schema is not such a
+case: it stays at that schema. Otherwise an archived entry is never reconciled again, rewritten or moved back. An issue
 reopened later gets a new entry in the ledger directory. Session start,
 alignment, reconciliation and periodic reports read only the ledger directory
 itself; `archive/` is read by the dashboard, and by reconciliation only to find

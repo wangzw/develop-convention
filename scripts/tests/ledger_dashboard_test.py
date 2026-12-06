@@ -204,6 +204,30 @@ class TrainFiles(unittest.TestCase):
         self.assertEqual(self.read_segment(data, archived=True),
                          ["eng/archive/train/train__main__1.json: archived but `status` 'checking' has not ended"])
 
+    def read_breakage(self, data, archived):
+        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as tmp:
+            directory = pathlib.Path(tmp) / "archive" if archived else pathlib.Path(tmp)
+            (directory / "breaks").mkdir(parents=True)
+            (directory / "breaks" / "main__20261204-010000.json").write_text(json.dumps(data))
+            return L.read_train(directory, "eng/archive" if archived else "eng", archived=archived)[1]
+
+    def landed_at_schema_5(self):
+        return dict(segment("train/main/20261204-051611", "landed", at(3), at(2), [61],
+                            [run(at(3), at(2, -30), "pass")],
+                            outcomes=[{"issue": 61, "outcome": "landed", "why": "passed"}]), schema_version=5)
+
+    def test_archived_segment_from_an_earlier_schema_is_not_reported(self):
+        self.assertEqual(self.read_segment(self.landed_at_schema_5(), archived=True), [])
+
+    def test_archived_breakage_from_an_earlier_schema_is_not_reported(self):
+        data = dict(breakage(at(3), at(2)), schema_version=5)
+        self.assertEqual(self.read_breakage(data, archived=True), [])
+
+    def test_open_segment_from_an_earlier_schema_is_reported(self):
+        self.assertEqual(self.read_segment(self.landed_at_schema_5()),
+                         ["eng/train/train__main__20261204-051611.json: written at schema 5; move it to schema 6 "
+                          "as references/ledger.md, \"Moving from earlier schemas\", says"])
+
     def test_archived_schema_4_entry_needs_no_queue_fields(self):
         self.assertEqual(L.check(entry(7, version=4), L.entry_fields(entry(7, version=4)), "e", archived=True), [])
 

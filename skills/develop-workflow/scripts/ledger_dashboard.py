@@ -384,7 +384,8 @@ def read_train(directory, label, archived=False, since=None):
             problems += errors
             if data is None:
                 continue
-            problems += check(data, fields, where, allowed=allowed, items=items, item_allowed=item_allowed)
+            problems += check(data, fields, where, archived, allowed=allowed, items=items,
+                              item_allowed=item_allowed)
             if not isinstance(data, dict):
                 continue
             if sub == "train":
