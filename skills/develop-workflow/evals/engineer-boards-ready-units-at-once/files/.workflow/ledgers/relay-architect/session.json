@@ -1,0 +1,14 @@
+{
+ "schema_version": 6,
+ "session": "relay-architect",
+ "role": "architect",
+ "project": "relay",
+ "interaction": "interactive",
+ "interaction_log": [],
+ "pre_authorizations": [],
+ "repository": "example/relay",
+ "for_user": [],
+ "decisions": [],
+ "aligned": null,
+ "updated": "2026-12-06T15:30:00+0800"
+}

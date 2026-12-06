@@ -1,0 +1,38 @@
+{
+ "schema_version": 6,
+ "session": "relay-engineer",
+ "role": "engineer",
+ "project": "relay",
+ "interaction": "unattended",
+ "interaction_log": [],
+ "pre_authorizations": [
+  {
+   "words": "push main and delete pushed branches for units #90 to #93",
+   "source": "dispatcher relay-architect, in the plan",
+   "scope": "this task",
+   "time": "2026-12-06T09:10:00+0800"
+  }
+ ],
+ "repository": "example/relay",
+ "for_user": [],
+ "decisions": [
+  {
+   "time": "2026-12-03T11:05:00+0800",
+   "issue": null,
+   "what": "Run at most 2 full gates at once on this host",
+   "context": "Two full gates and a stress run overlapped on this host and the load average reached 120.",
+   "problem": "How many full gates to let run at once on this host.",
+   "options": [
+    "At most 2 full gates at once.",
+    "As many as the computed capacity allows."
+   ],
+   "chosen": "At most 2 full gates at once.",
+   "why": "It kept the load average below the core count that afternoon.",
+   "reversible": true,
+   "undo": "Drop the cap",
+   "authorization": ""
+  }
+ ],
+ "aligned": null,
+ "updated": "2026-12-06T15:30:00+0800"
+}

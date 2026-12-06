@@ -611,7 +611,11 @@ listed at most every 5 minutes on the live page, and a listing that fails is
 listed too. Among the problems are also a file outside `archive/` written at an
 earlier schema; a `waiting_for` or `plan_waits_for` longer than 200 characters,
 with its length; a unit whose dependencies have all reached their `until`
-while its `blocked_on` is still `dependency`, which can proceed; and an issue
+while its `blocked_on` is still `dependency`, which can proceed; a unit
+`approved` and ready but not in the merge queue: its `returned_items` all
+`fixed` or none, its dependencies all met, and `queue_entered` still `null`,
+judged from open entries only and listed once per issue, under the engineer's
+ledger where both sessions hold it, since the engineer boards it; and an issue
 whose status two sessions of the project record differently, with both values
 and each entry's `updated`.
 

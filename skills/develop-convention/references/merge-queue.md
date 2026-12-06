@@ -23,6 +23,11 @@ automated checks, which wastes compute and time. The merge queue checks waiting
 work branches in batches and lands them in batches, so that fewer check runs are
 needed and everything lands sooner.
 
+The merge queue has one objective: to land work branches that are ready on
+the target branch as soon as possible. Fewer runs serve it. The measure is the time from entering the queue to
+landing, and from acceptance to entering the queue. A decision that lengthens
+either for a reason this file does not give is wrong.
+
 ## Relation to pull requests and issues
 
 The pull request rules in `pr.md` are used only when the repository uses the
@@ -130,6 +135,10 @@ The condition for putting it there is that the initiator has accepted the
 current content of this work branch. Whoever puts it in the queue is responsible
 for the condition being met; the merge queue does not check it.
 
+A work branch is put in the queue as soon as the condition is met. It is not
+held back for anything else, such as an order someone would like the work to
+land in or the state of the train.
+
 ## Boarding
 
 Waiting work branches board when both conditions hold:
@@ -155,8 +164,20 @@ So when resources are plentiful, they are traded for time and a single work
 branch may form a segment as soon as it arrives. When resources are tight, the
 queue falls back to waiting and batching. Train capacity is the last limit.
 
+Boarding does not wait for the segments already on the train: as soon as both
+conditions hold, waiting work branches board as a new segment behind them,
+before their runs end and before they land. Besides the two conditions, only
+these rules keep a waiting work branch from boarding now: a conflict when
+boarding (below), a failed segment whose bisection has not ended (see
+"Failure"), and a
+broken target branch (see "Broken target branch"). Nothing else does: not an
+order of landing that is not a dependency between the work branches, not
+spacing boardings to avoid conflicts or intermittent failures, not a fixed
+number of segments or runs set in place of the judgement above.
+
 Waiting work branches are served first come, first served. The merge queue does
-not tell urgent work from other work.
+not tell urgent work from other work. The only change that skips the queue is
+the fix for a broken target branch (see "Broken target branch").
 
 A work branch that conflicts when boarding does not board; the others board as
 usual. If it conflicts with the target branch itself, drop it. If it conflicts
@@ -316,7 +337,8 @@ and the other work branches of the segment being bisected return to waiting.
 
 When the target branch is changed directly, bypassing the merge queue, the whole
 train is voided and all its work branches return to waiting to be formed into
-segments again. A truly urgent change is handled exactly this way: it does not
+segments again. A truly urgent change, which is only the fix for a broken target
+branch, is handled exactly this way: it does not
 board the train; it is checked on its own and landed directly on the target
 branch.
 

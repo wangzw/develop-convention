@@ -843,7 +843,8 @@ def dependencies(sessions):
     depended-on unit has reached in any ledger of the project and whether that meets
     `until`, and `_lands_after`, with whether each unit it lands after has landed. The
     problems are added to the sessions': a unit still blocked on dependencies that are
-    all met, and an issue whose status two sessions record differently.
+    all met, an approved unit ready to board that is not in the merge queue, and an
+    issue whose status two sessions record differently.
     """
     views = {}
     for s in sessions:
@@ -875,6 +876,24 @@ def dependencies(sessions):
                     met = ", ".join(f"#{n['issue']} {n['status']}" for n in needs)
                     s["problems"].append(f"{s['dir']}/{entry.get('issue')}.json: every dependency has reached its "
                                          f"`until` ({met}) while `blocked_on` is 'dependency'; the unit can proceed")
+
+    # An approved unit with nothing left to fix and nothing to wait for boards at once; the
+    # engineer boards it, so its entry is the one judged and the one the problem goes to.
+    for issue in sorted(views):
+        if status_of[issue] != "approved":
+            continue
+        held = sorted(((e, s) for e, archived, s in views[issue] if not archived),
+                      key=lambda p: ((p[1]["session"] or {}).get("role") != "engineer", p[1]["dir"]))
+        if not held:
+            continue
+        entry, s = held[0]
+        items = entry.get("returned_items") if isinstance(entry.get("returned_items"), list) else []
+        if entry.get("kind") == "unit" and entry.get("status") == "approved" and entry.get("queue_entered") is None \
+                and all(isinstance(i, dict) and i.get("state") == "fixed" for i in items) \
+                and all(n["met"] for n in entry["_depends_on"]):
+            s["problems"].append(f"{s['dir']}/{issue}.json: approved and ready, with every returned item fixed and "
+                                 "every dependency met, but not in the merge queue (`queue_entered` is null); it "
+                                 "boards now, as references/engineer.md, \"Merge train\", says")
 
     for issue in sorted(views):
         found = views[issue]

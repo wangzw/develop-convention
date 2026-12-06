@@ -1,0 +1,34 @@
+{
+ "schema_version": 6,
+ "kind": "unit",
+ "name": "relay: cap the retry backoff",
+ "issue": 91,
+ "task": null,
+ "mode": "hosted",
+ "landing": "train",
+ "plan": ".workflow/relay/91-plan.md",
+ "plan_status": "dispatched",
+ "plan_waits_for": null,
+ "dispatcher": "relay-architect",
+ "engineer": "relay-engineer",
+ "branch": "feature/91-retry-backoff-cap",
+ "pull_request": 191,
+ "tip": "a91c3e5f7b9d1f2a4c6e8b0d2f4a6c8e0b2d4f61",
+ "status": "in review",
+ "status_inferred": false,
+ "depends_on": [],
+ "lands_after": [],
+ "blocked_on": null,
+ "waiting_for": null,
+ "owed_by_me": [
+  {
+   "what": "review at its tip",
+   "done": false
+  }
+ ],
+ "owed_to_me": [],
+ "returned_items": [],
+ "queue_entered": null,
+ "segment": null,
+ "updated": "2026-12-06T15:30:00+0800"
+}

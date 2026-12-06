@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 
 sys.dont_write_bytecode = True
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "skills" / "develop-workflow" / "scripts" / "ledger_dashboard.py"
@@ -719,7 +720,8 @@ def dependency_project(root, arch=(), eng=(), arch_archived=(), eng_archived=())
     return root
 
 
-def unit(issue, status="implementing", depends_on=(), lands_after=(), blocked_on=None, **fields):
+def unit(issue, status="implementing", depends_on=(), lands_after=(), blocked_on: str | None = None,
+         **fields) -> dict[str, Any]:
     return dict(entry(issue, status=status), depends_on=[{"issue": i, "until": u, "items": items}
                                                          for i, u, items in depends_on],
                 lands_after=list(lands_after), blocked_on=blocked_on, **fields)
@@ -799,7 +801,7 @@ class DependenciesMet(unittest.TestCase):
     def session_of(self, data, name):
         return next(s for s in data["sessions"] if s["dir"] == name)
 
-    def waiting(self, blocked_on="dependency"):
+    def waiting(self, blocked_on: str | None = "dependency"):
         return unit(311, "queued not started", [(240, "integrated", None), (217, "merged", "end-to-end tests")],
                     [312], blocked_on)
 
@@ -844,10 +846,10 @@ class DependenciesMet(unittest.TestCase):
 
     def test_status_differing_between_sessions_is_reported_with_both_values(self):
         data = self.load(arch=[dict(unit(41, "in review"), updated=at(2))],
-                         eng=[dict(unit(41, "approved"), updated=at(1))])
+                         eng=[dict(unit(41, "fixing"), updated=at(1))])
         self.assertEqual(self.session_of(data, "arch")["problems"], [
             f"#41: the sessions record different statuses: arch/41.json has 'in review' (updated {at(2)}) and "
-            f"eng/41.json has 'approved' (updated {at(1)}); reconcile as references/ledger.md, \"Reconciling\", says"])
+            f"eng/41.json has 'fixing' (updated {at(1)}); reconcile as references/ledger.md, \"Reconciling\", says"])
         self.assertEqual(self.session_of(data, "eng")["problems"], [])
 
     def test_open_entry_differing_from_an_archived_counterpart_is_reported(self):
@@ -863,6 +865,55 @@ class DependenciesMet(unittest.TestCase):
         found = L.activity(dict(session(), role="engineer", updated=at(1)), [dict(unit(7, "integrated"), updated=at(1))],
                            [], [], NOW)
         self.assertTrue(found["stale"])
+
+
+READY_NOT_QUEUED = ("approved and ready, with every returned item fixed and every dependency met, but not in "
+                    "the merge queue (`queue_entered` is null); it boards now, as references/engineer.md, "
+                    "\"Merge train\", says")
+
+
+class ApprovedNotQueued(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name) / "p"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def problems(self, **entries):
+        data = L.load(dependency_project(self.root, **entries), NOW)
+        return {s["dir"]: s["problems"] for s in data["sessions"]}
+
+    def test_approved_unit_outside_the_queue_is_reported_once_on_the_engineer(self):
+        fixed = [{"name": "typo in help text", "state": "fixed"}]
+        found = self.problems(arch=[unit(41, "approved", returned_items=fixed)],
+                              eng=[unit(41, "approved", returned_items=fixed)])
+        self.assertEqual(found, {"arch": [], "eng": [f"eng/41.json: {READY_NOT_QUEUED}"]})
+
+    def test_approved_unit_only_the_architect_holds_is_reported_on_the_architect(self):
+        self.assertEqual(self.problems(arch=[unit(41, "approved")]),
+                         {"arch": [f"arch/41.json: {READY_NOT_QUEUED}"], "eng": []})
+
+    def test_unit_in_the_queue_is_not_reported(self):
+        found = self.problems(arch=[unit(41, "approved")],
+                              eng=[unit(41, "on the train", queue_entered=at(1), blocked_on="train")])
+        self.assertNotIn(READY_NOT_QUEUED, " ".join(found["arch"] + found["eng"]))
+
+    def test_returned_item_not_fixed_holds_it_back(self):
+        items = [{"name": "typo in help text", "state": "fixed"}, {"name": "stale comment", "state": "being fixed"}]
+        self.assertEqual(self.problems(eng=[unit(41, "approved", returned_items=items)]), {"arch": [], "eng": []})
+
+    def test_unmet_dependency_holds_it_back_and_a_met_one_does_not(self):
+        waiting = unit(41, "approved", [(40, "merged", None)])
+        self.assertEqual(self.problems(eng=[waiting, unit(40, "on the train", queue_entered=at(1))]),
+                         {"arch": [], "eng": []})
+        found = L.load(dependency_project(pathlib.Path(self.tmp.name) / "q", eng=[waiting, unit(40, "merged")]), NOW)
+        self.assertEqual(next(s for s in found["sessions"] if s["dir"] == "eng")["problems"],
+                         [f"eng/41.json: {READY_NOT_QUEUED}"])
+
+    def test_unit_the_engineer_has_archived_is_not_reported(self):
+        found = self.problems(arch=[unit(41, "approved")], eng_archived=[dict(entry(41), updated=at(1))])
+        self.assertNotIn(READY_NOT_QUEUED, " ".join(found["arch"] + found["eng"]))
 
 
 def local(issue):

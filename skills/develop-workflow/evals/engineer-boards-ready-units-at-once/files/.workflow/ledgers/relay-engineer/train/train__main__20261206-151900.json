@@ -1,0 +1,31 @@
+{
+ "schema_version": 6,
+ "target": "main",
+ "train_branch": "train/main/20261206-151900",
+ "kind": "segment",
+ "split_from": null,
+ "units": [
+  {
+   "issue": 90,
+   "branch": "fix/90-drop-idle-connections",
+   "tip": "4b1d0c7e9a2f3b5c6d8e1f20a3b4c5d6e7f80912"
+  }
+ ],
+ "base": "7e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b",
+ "head": "d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f70819203",
+ "status": "checking",
+ "runs": [
+  {
+   "what": "full run",
+   "link": ".workflow/logs/train-main-20261206-151900.log",
+   "started": "2026-12-06T15:20:05+0800",
+   "ended": null,
+   "verdict": null
+  }
+ ],
+ "failures": [],
+ "outcomes": [],
+ "built": "2026-12-06T15:19:00+0800",
+ "ended": null,
+ "updated": "2026-12-06T15:30:00+0800"
+}
