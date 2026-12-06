@@ -1,9 +1,9 @@
 # Merge queue
 
 Contents: scope, purpose, relation to pull requests and issues, terms, branches,
-check requests, entering the queue, boarding, checking, failures that do not
-count, landing, failure, broken target branch, changes midway, after ejection or
-drop.
+check requests, entering the queue, resources, boarding, checking, failures that
+do not count, landing, failure, broken target branch, changes midway, after
+ejection or drop.
 
 ## Scope
 
@@ -59,7 +59,9 @@ its own train.
 | Train | The work branches stacked in order on the target branch that are being checked or bisected and have not landed yet |
 | Segment | A group of work branches that boarded together, or a part split off from a failed segment during bisection. Each segment has one train branch and gets one run |
 | Check request | A pull request opened on the hosting platform in order to run the automated checks on a train branch. It is not a pull request in the sense of `pr.md` |
-| Train capacity | The most work branches the train may hold at once, counted across all segments. It is 8 |
+| Train capacity | The most work branches the train may hold at once, counted across all segments. It is 8 unless the project sets another number |
+| Resources | What runs take while they go on, which limits how many runs can go on at once. See "Resources" |
+| Demand | The most resources one run holds at once. See "Resources" |
 | Void | A segment is given up: its run is stopped, its train branch deleted, its check request ended, and its work branches return to waiting |
 | Return to waiting | A work branch leaves the train and is a waiting work branch again. Nobody has to put it back |
 | Eject | A work branch is identified as the one that caused a failure and leaves the merge queue |
@@ -139,11 +141,59 @@ A work branch is put in the queue as soon as the condition is met. It is not
 held back for anything else, such as an order someone would like the work to
 land in or the state of the train.
 
+## Resources
+
+Resources limit how many runs can go on at once. That decides how many trains
+are checked at once, where the merge queues of several target branches or
+repositories draw on the same resources, and how many segments of each train
+are checked at once.
+
+How resources are counted depends on where the checks run:
+
+1. On a hosting platform, resources are counted in runners. Runners of
+   different types, such as different operating systems, architectures or
+   machine sizes, are counted separately and never stand in for one another.
+2. Without a platform, where the checks run on the project's own machines,
+   resources are counted in CPU and memory, per machine. CPU may be
+   oversubscribed: the runs on a machine may together need more CPU than it
+   has, up to a ratio the project sets. Memory may not: the runs on a machine
+   together never need more memory than it has available.
+
+The demand of a run is the most it holds at once: on a platform, the most jobs
+it runs at once on runners of each type; without a platform, its peak CPU and
+memory. The project records the demand from measured runs. A rerun of one job
+or one test demands only what that job or test takes.
+
+The available resources are what the merge queue can use at the moment it
+judges: on a platform, the idle runners of each type; without a platform, each
+machine's CPU times the oversubscription ratio, and its memory, less what the
+runs already going and other work on the machine hold. A run holds its
+resources from when it starts until it ends or is stopped; voiding a segment
+stops its run and frees them.
+
+A run fits when the available resources cover its demand: on a platform, for
+every runner type it uses; without a platform, for both CPU and memory on one
+machine. A run that does not fit is not started, because:
+
+1. On a platform, the jobs that find no idle runner queue for one. The run does
+   not fail, but it holds its place on the train without making progress, and
+   the segments behind it wait on it.
+2. Without a platform, the run fails or makes other runs fail: processes are
+   killed for lack of memory, and tests slow down past their time limits. Such
+   a failure is an infrastructure failure (see "Failures that do not count")
+   and costs a rerun.
+
+The goal of scheduling is to use the resources as fully as possible without
+exceeding them and without leaving work waiting: no run is started that does
+not fit, and while a waiting work branch or a bisection part could start a run
+that fits, the resources are not left idle. Whenever a run ends or is stopped,
+judge at once whether the freed resources fit another run.
+
 ## Boarding
 
 Waiting work branches board when both conditions hold:
 
-1. Another run of the automated checks can be started now.
+1. Another run fits in the available resources (see "Resources").
 2. The train is not full.
 
 On boarding, the waiting work branches are attached in order to the tail of the
@@ -155,10 +205,9 @@ accumulate and board together once the conditions hold. When the train is full,
 waiting work branches can board as soon as a segment at the front lands and
 frees places; they do not wait for the whole train to finish.
 
-Whether another run can be started is judged by the environment, and this file
-sets no number. On CI, for example, look at whether idle runners are enough for
-one more run; when running locally, look at whether the tests can run
-concurrently and whether resources are plentiful.
+Whether another run fits is judged as "Resources" says, from the demand the
+project recorded and the resources available at that moment, never from a fixed
+number of runs.
 
 So when resources are plentiful, they are traded for time and a single work
 branch may form a segment as soon as it arrives. When resources are tight, the
@@ -193,7 +242,7 @@ the segment are not checked separately.
 
 A run that times out counts as a failure, unless the timeout is an
 infrastructure failure (see "Failures that do not count"). The project sets the
-time limit.
+time limit. Time a run spends queued for a runner does not count toward it.
 
 Content that has already passed is not run again. When a segment's content is
 identical to content that already passed the automated checks, skip the run and
@@ -217,8 +266,9 @@ be fixed.
 
 1. **Infrastructure failure.** The check gave no verdict on the content: the
    runner went away or restarted, the job was cancelled or timed out because of
-   the machine rather than the content, a tool or dependency could not be
-   downloaded or verified. Rerun only the affected job on the same content; the
+   the machine rather than the content, a process was killed for lack of memory
+   because runs were started that did not fit (see "Resources"), a tool or
+   dependency could not be downloaded or verified. Rerun only the affected job on the same content; the
    segment keeps its place and nothing is bisected or ejected. Report the cause
    to whoever maintains the checks. While the infrastructure stays down, the
    segment waits for it.
@@ -269,8 +319,9 @@ a single work branch. When the number of work branches is odd, the first half
 takes the extra one. Every part checked during bisection is treated as an
 ordinary segment with its own train branch: the first part starts from where the
 failed segment started, and each later part starts from the end of the part
-before it; when a part does not pass, the parts behind it are voided. When
-resources are idle, several parts may be checked at once.
+before it; when a part does not pass, the parts behind it are voided. When the
+available resources fit the runs of several parts, those parts are checked at
+once rather than one after another.
 
 The part whose content would equal the failed segment's is not run again. Once
 everything in front of the last remaining work branch has passed, that work

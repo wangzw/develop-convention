@@ -161,7 +161,7 @@ ask for the difference in one request:
 | Session | Can foresee, as far as the project needs it |
 |---|---|
 | Architect | In hosted mode, filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
-| Engineer | Pushing the target branch after a segment lands, and after an approved fix or revert lands directly on a broken target branch; deleting the remote branches its work pushed; in hosted mode, commenting on the issues of known intermittent tests with a train run's failure; in platform mode, opening pull requests and check requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
+| Engineer | Pushing the target branch after a segment lands, and after an approved fix or revert lands directly on a broken target branch; deleting the remote branches its work pushed; in hosted mode, commenting on the issues of known intermittent tests with a train run's failure; where the train runs on the platform, pushing train branches and opening and ending their check requests; in platform mode, opening pull requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
 
 - The request is made with AskUserQuestion: the user is present at session
   start and can answer item by item. The question itself states each item and

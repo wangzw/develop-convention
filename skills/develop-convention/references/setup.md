@@ -40,3 +40,4 @@ Train mode:
 |---|---|
 | A merge queue that implements the algorithm in `merge-queue.md` | The whole of that file |
 | Automated checks that can run against a train branch | "Checking" and "Check requests" in that file |
+| The resources the checks run on, counted per runner type or per machine, the CPU oversubscription ratio where there is no platform, and the demand of a run, recorded where the merge queue reads them | "Resources" in that file |
