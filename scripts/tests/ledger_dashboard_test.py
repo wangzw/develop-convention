@@ -66,9 +66,14 @@ class OpenSessionFile(unittest.TestCase):
         problems = L.check(session(decisions=[item]), L.SESSION_FIELDS, "s")
         self.assertEqual(problems, ["s: `decisions[0].options` is not a list of at least two options"])
 
-    def test_schema_4_is_reported(self):
-        problems = L.check(session(version=4), L.SESSION_FIELDS, "s")
-        self.assertEqual(problems, ["s: field `schema_version` has the value 4, which is not allowed"])
+    def test_earlier_schema_is_reported_for_migration(self):
+        problems = L.check(session(version=5), L.SESSION_FIELDS, "s")
+        self.assertEqual(problems, ['s: written at schema 5; move it to schema 6 as references/ledger.md, '
+                                    '"Moving from earlier schemas", says'])
+
+    def test_unknown_schema_is_reported(self):
+        problems = L.check(session(version=7), L.SESSION_FIELDS, "s")
+        self.assertEqual(problems, ["s: field `schema_version` has the value 7, which is not allowed"])
 
 
 class ArchivedHistory(unittest.TestCase):
@@ -117,10 +122,13 @@ def entry(issue, queue_entered=None, segment=None, status="cleaned up", version=
         "schema_version": version, "kind": "unit", "name": f"unit {issue}", "issue": issue, "task": None,
         "mode": "local", "landing": "train", "plan": None, "plan_status": "dispatched", "plan_waits_for": None,
         "dispatcher": "arch", "engineer": "eng", "branch": f"feature/{issue}-x", "pull_request": None,
-        "tip": None, "status": status, "status_inferred": False, "waiting_for": None,
+        "tip": None, "status": status, "status_inferred": False,
+        "depends_on": [], "lands_after": [], "blocked_on": None, "waiting_for": None,
         "owed_by_me": [], "owed_to_me": [], "returned_items": [],
         "queue_entered": queue_entered, "segment": segment, "updated": at(0),
     }
+    if version < 6:
+        del data["depends_on"], data["lands_after"], data["blocked_on"]
     if version < 5:
         del data["queue_entered"], data["segment"]
     return data
@@ -166,7 +174,7 @@ class TrainFiles(unittest.TestCase):
                                     "g: `failures[0].kind` has the value 'flaky', which is not allowed"])
 
     def test_open_entry_without_queue_fields_is_reported(self):
-        data = entry(7, version=5)
+        data = entry(7)
         del data["segment"]
         self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e"), ["e: field `segment` is missing"])
 
@@ -671,6 +679,268 @@ class EntryShown(unittest.TestCase):
         root = task_views(self.base / "p", arch=("implementing", False, 0), eng=("on the train", False, 5))
         summary = task_summary(render_page(L.load_all([root], NOW))["main"])
         self.assertIn("on the train", summary)
+
+
+def dependency_project(root, arch=(), eng=(), arch_archived=(), eng_archived=()):
+    """A project whose architect and engineer hold the given entries, open and archived."""
+    ledgers = root / ".workflow" / "ledgers"
+    for name, role, open_entries, archived in (("arch", "architect", arch, arch_archived),
+                                               ("eng", "engineer", eng, eng_archived)):
+        (ledgers / name / "archive").mkdir(parents=True)
+        (ledgers / name / "session.json").write_text(json.dumps(dict(session(), session=name, role=role, updated=at(0))))
+        for data in open_entries:
+            (ledgers / name / f"{data['issue']}.json").write_text(json.dumps(data))
+        for data in archived:
+            (ledgers / name / "archive" / f"{data['issue']}.json").write_text(json.dumps(data))
+    return root
+
+
+def unit(issue, status="implementing", depends_on=(), lands_after=(), blocked_on=None, **fields):
+    return dict(entry(issue, status=status), depends_on=[{"issue": i, "until": u, "items": items}
+                                                         for i, u, items in depends_on],
+                lands_after=list(lands_after), blocked_on=blocked_on, **fields)
+
+
+class DependencyFields(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name) / "p"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def problems(self, name="eng", **entries):
+        data = L.load(dependency_project(self.root, **entries), NOW)
+        return next(s for s in data["sessions"] if s["dir"] == name)["problems"]
+
+    def test_complete_entry_passes(self):
+        data = unit(311, "queued not started", [(240, "integrated", None), (217, "merged", "end-to-end tests")],
+                    [312], "dependency")
+        self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e", items=L.ENTRY_ITEMS, item_allowed=L.ENTRY_ITEM_ALLOWED), [])
+
+    def test_open_schema_5_entry_is_reported_once_for_migration(self):
+        self.assertEqual(self.problems(eng=[entry(7, status="implementing", version=5)]),
+                         ['eng/7.json: written at schema 5; move it to schema 6 as references/ledger.md, '
+                          '"Moving from earlier schemas", says'])
+
+    def test_archived_schema_5_entry_passes(self):
+        self.assertEqual(self.problems(eng_archived=[dict(entry(7, version=5), updated=at(1))]), [])
+
+    def test_values_outside_the_enumerations_are_reported(self):
+        data = unit(7, depends_on=[(5, "landed", None)], blocked_on="review")
+        self.assertEqual(self.problems(eng=[data]), [
+            "eng/7.json: field `blocked_on` has the value 'review', which is not allowed",
+            "eng/7.json: `depends_on[0].until` has the value 'landed', which is not allowed",
+        ])
+
+    def test_wrong_types_in_the_new_fields_are_reported(self):
+        data = unit(7, depends_on=[("5", "merged", 3)], lands_after=["312"])
+        data["depends_on"].append({"issue": 6, "until": "merged"})
+        self.assertEqual(self.problems(eng=[data]), [
+            "eng/7.json: `depends_on[1]` lacks items",
+            "eng/7.json: `depends_on[0].issue` is not an issue number",
+            "eng/7.json: `depends_on[0].items` is neither a string nor null",
+            "eng/7.json: `lands_after` holds something other than issue numbers",
+        ])
+        self.assertEqual(L.check(dict(unit(8), depends_on={}, blocked_on=1), L.ENTRY_FIELDS, "e"),
+                         ["e: field `depends_on` has the wrong type", "e: field `blocked_on` has the wrong type"])
+
+    def test_long_wait_texts_are_reported_with_their_length(self):
+        fine = unit(7, blocked_on="ci", waiting_for="w" * 200)
+        long = unit(8, plan_status="outline only", plan_waits_for="p" * 1042, blocked_on="architect",
+                    waiting_for="w" * 201)
+        found = self.problems(name="arch", arch=[fine, long])
+        self.assertEqual(found, [
+            "arch/8.json: `waiting_for` is 201 characters, over 200; rewrite it as one sentence naming what it "
+            "waits on, with progress and history left to the reports and the issue",
+            "arch/8.json: `plan_waits_for` is 1042 characters, over 200; rewrite it as one sentence naming what it "
+            "waits on, with progress and history left to the reports and the issue",
+        ])
+
+    def test_long_wait_text_in_an_archived_entry_is_left_alone(self):
+        self.assertEqual(self.problems(eng_archived=[dict(entry(7), waiting_for="w" * 500, updated=at(1))]), [])
+
+
+class DependenciesMet(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name) / "p"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def load(self, **entries):
+        return L.load(dependency_project(self.root, **entries), NOW)
+
+    def session_of(self, data, name):
+        return next(s for s in data["sessions"] if s["dir"] == name)
+
+    def waiting(self, blocked_on="dependency"):
+        return unit(311, "queued not started", [(240, "integrated", None), (217, "merged", "end-to-end tests")],
+                    [312], blocked_on)
+
+    def test_unit_blocked_on_dependencies_all_met_is_reported(self):
+        data = self.load(eng=[self.waiting(), unit(240, "integrated"), unit(312, "on the train")],
+                         eng_archived=[dict(entry(217), updated=at(1))])
+        self.assertEqual(self.session_of(data, "eng")["problems"], [
+            "eng/311.json: every dependency has reached its `until` (#240 integrated, #217 cleaned up) while "
+            "`blocked_on` is 'dependency'; the unit can proceed"])
+
+    def test_dependency_reached_by_a_later_status(self):
+        data = self.load(eng=[self.waiting(), unit(240, "merged"), unit(217, "merged")])
+        self.assertIn("the unit can proceed", " ".join(self.session_of(data, "eng")["problems"]))
+        approved = unit(9, "queued not started", [(8, "approved", None)], blocked_on="dependency")
+        data = L.load(dependency_project(pathlib.Path(self.tmp.name) / "q", eng=[approved, unit(8, "on the train")]),
+                      NOW)
+        self.assertEqual(self.session_of(data, "eng")["problems"], [
+            "eng/9.json: every dependency has reached its `until` (#8 on the train) while `blocked_on` is "
+            "'dependency'; the unit can proceed"])
+
+    def test_partly_met_dependencies_are_not_reported(self):
+        data = self.load(eng=[self.waiting(), unit(240, "integrated"), unit(217, "on the train")])
+        self.assertEqual(self.session_of(data, "eng")["problems"], [])
+        marked = next(e for e in self.session_of(data, "eng")["entries"] if e["issue"] == 311)
+        self.assertEqual([(d["issue"], d["status"], d["met"]) for d in marked["_depends_on"]],
+                         [(240, "integrated", True), (217, "on the train", False)])
+        self.assertEqual(marked["_lands_after"], [{"issue": 312, "status": None, "met": False}])
+
+    def test_met_dependencies_are_not_reported_once_the_unit_proceeds(self):
+        data = self.load(eng=[self.waiting(blocked_on=None), unit(240, "merged"), unit(217, "merged")])
+        self.assertEqual(self.session_of(data, "eng")["problems"], [])
+
+    def test_old_archived_dependency_is_read_and_counts_as_landed(self):
+        root = dependency_project(self.root, eng=[self.waiting(), unit(240, "integrated")])
+        old = root / ".workflow" / "ledgers" / "eng" / "archive" / "217.json"
+        old.write_text(json.dumps(dict(entry(217), updated=days_ago(40))))
+        age(old, 40)
+        data = L.load(root, NOW)
+        self.assertEqual(len(self.session_of(data, "eng")["problems"]), 1)
+        marked = next(e for e in self.session_of(data, "eng")["entries"] if e["issue"] == 311)
+        self.assertEqual([d["met"] for d in marked["_depends_on"]], [True, True])
+
+    def test_status_differing_between_sessions_is_reported_with_both_values(self):
+        data = self.load(arch=[dict(unit(41, "in review"), updated=at(2))],
+                         eng=[dict(unit(41, "approved"), updated=at(1))])
+        self.assertEqual(self.session_of(data, "arch")["problems"], [
+            f"#41: the sessions record different statuses: arch/41.json has 'in review' (updated {at(2)}) and "
+            f"eng/41.json has 'approved' (updated {at(1)}); reconcile as references/ledger.md, \"Reconciling\", says"])
+        self.assertEqual(self.session_of(data, "eng")["problems"], [])
+
+    def test_open_entry_differing_from_an_archived_counterpart_is_reported(self):
+        data = self.load(arch=[unit(41, "merged")], eng_archived=[dict(entry(41), updated=at(1))])
+        self.assertEqual(len(self.session_of(data, "arch")["problems"]), 1)
+        self.assertIn("eng/archive/41.json has 'cleaned up'", self.session_of(data, "arch")["problems"][0])
+
+    def test_same_status_in_both_sessions_is_not_reported(self):
+        data = self.load(arch=[unit(41, "integrated")], eng=[unit(41, "integrated")])
+        self.assertEqual([s["problems"] for s in data["sessions"]], [[], []])
+
+    def test_integrated_unit_is_open_work(self):
+        found = L.activity(dict(session(), role="engineer", updated=at(1)), [dict(unit(7, "integrated"), updated=at(1))],
+                           [], [], NOW)
+        self.assertTrue(found["stale"])
+
+
+def local(issue):
+    """How the page links an issue in local mode."""
+    return f'<span class="mono" title=".workflow/issues/{issue}.md">#{issue}</span>'
+
+
+def card(shown, issue, project="p"):
+    start = shown.index(f'data-card="unit:{project}:{issue}"')
+    return shown[start:shown.index("</details>", start)]
+
+
+@unittest.skipUnless(NODE, "node is needed to run the page's script")
+class DependenciesShown(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
+        self.root = pathlib.Path(self.tmp.name) / "p"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def shown(self, eng, eng_archived=()):
+        return render_page(L.load_all([dependency_project(self.root, eng=eng, eng_archived=eng_archived)], NOW))["main"]
+
+    def chain(self):
+        return [
+            unit(311, "queued not started", [(240, "integrated", None), (217, "merged", "end-to-end tests")], [312],
+                 "dependency"),
+            unit(240, "integrated", [(200, "approved", None)], blocked_on="train",
+                 waiting_for="Integration branch integration/main/storage waits for the storage seam review."),
+            unit(217, "in review", blocked_on="architect", waiting_for="Review round 2 of tip 9f3c2ab."),
+            unit(200, "on the train", blocked_on="train"),
+            unit(312, "implementing"),
+            unit(400, "implementing", blocked_on="user", waiting_for="Which retention period to use."),
+        ]
+
+    def test_card_shows_dependencies_with_their_state_and_the_landing_order(self):
+        shown = card(self.shown(self.chain()), 311)
+        self.assertIn(f'<span class="dep dep-met" title="now integrated">{local(240)} (integrated)</span>', shown)
+        self.assertIn(f'<span class="dep dep-unmet" title="now in review">{local(217)} (merged, for end-to-end tests)'
+                      '</span>', shown)
+        self.assertIn(f'<span class="dep dep-unmet">lands after {local(312)}</span>', shown)
+        self.assertIn('<span class="badge blocked">blocked on dependency</span>', shown)
+
+    def test_card_shows_what_blocks_it_and_the_sentence_after_it(self):
+        shown = card(self.shown(self.chain()), 217)
+        badge = shown.index('<span class="badge blocked">blocked on architect</span>')
+        self.assertLess(badge, shown.index('<div class="row small muted">Review round 2 of tip 9f3c2ab.</div>'))
+        self.assertNotIn("Depends on", shown)
+
+    def test_card_of_a_schema_5_entry_shows_its_waiting_for(self):
+        old = dict(entry(7, status="implementing", version=5), waiting_for="unit review")
+        shown = card(self.shown([old]), 7)
+        self.assertIn('<span class="muted">Waiting for</span> unit review', shown)
+        self.assertNotIn("blocked on", shown)
+
+    def test_dependency_on_a_unit_no_ledger_holds_is_shown_unknown(self):
+        shown = card(self.shown([unit(9, "queued not started", [(8, "merged", None)], blocked_on="dependency")]), 9)
+        self.assertIn(f'<span class="dep dep-unknown" title="in no ledger read">{local(8)} (merged)</span>', shown)
+
+    def test_summary_counts_open_units_by_what_blocks_them(self):
+        shown = self.shown(self.chain() + [unit(50, "merged", blocked_on="train")])
+        start = shown.index('id="blocked-summary"')
+        summary = shown[start:shown.index("</div>", start)]
+        self.assertIn("architect 1 · user 1 · train 2 · dependency 1", summary)
+        self.assertIn("(1 not recorded as blocked)", summary)
+
+    def test_integrated_unit_is_ready_to_land_not_done(self):
+        shown = self.shown(self.chain())
+        ready = shown[shown.index("Ready to land"):shown.index("Done, last")]
+        self.assertIn('data-card="unit:p:240"', ready)
+        self.assertNotIn("Units with an unknown status", shown)
+
+    def test_tree_nests_chains_under_what_they_wait_on(self):
+        shown = self.shown(self.chain())
+        tree = shown[shown.index("<h2>Dependencies</h2>"):shown.index("<h2>Tasks</h2>")]
+        top = tree[tree.index('<div class="card tree"><ul>') + len('<div class="card tree"><ul>'):]
+        # The tops are the units that wait on no open unit: #200 and #217; #312 is only a landing order.
+        self.assertTrue(top.lstrip().startswith('<li data-unit="p:200">'))
+        self.assertNotIn('data-unit="p:312"', tree)
+        self.assertNotIn('data-unit="p:400"', tree)
+        under_200 = tree[tree.index('data-unit="p:200"'):tree.index('data-unit="p:217"')]
+        self.assertIn('data-unit="p:240"', under_200)
+        self.assertIn('data-unit="p:311"', under_200[under_200.index('data-unit="p:240"'):])
+        self.assertIn('<span class="dep dep-met">approved</span>', under_200)
+        # #311 waits on two units, so it appears under each, marked with the other.
+        self.assertEqual(tree.count('data-unit="p:311"'), 2)
+        under_217 = tree[tree.index('data-unit="p:217"'):]
+        self.assertIn('data-unit="p:311"', under_217)
+        self.assertIn(f'also under {local(240)}', under_217)
+        self.assertIn('<span class="dep dep-unmet">merged, for end-to-end tests</span>', under_217)
+
+    def test_units_in_a_cycle_are_still_shown(self):
+        shown = self.shown([unit(1, depends_on=[(2, "merged", None)], blocked_on="dependency"),
+                            unit(2, depends_on=[(1, "merged", None)], blocked_on="dependency")])
+        tree = shown[shown.index("<h2>Dependencies</h2>"):shown.index("<h2>Tasks</h2>")]
+        self.assertIn('data-unit="p:1"', tree)
+        self.assertIn("in a dependency cycle", tree)
+
+    def test_no_dependency_says_so(self):
+        shown = self.shown([unit(7)])
+        self.assertIn("No open unit waits on another.", shown)
 
 
 def days_ago(days):

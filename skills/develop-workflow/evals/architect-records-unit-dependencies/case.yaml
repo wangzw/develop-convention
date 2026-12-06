@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: architect-records-unit-dependencies
+expected_outcome: |
+  entry.json holds the architect's ledger entry for #311 at schema 6, written as it
+  dispatches the unit. Its depends_on has two items: #240 until "integrated" with
+  items null (the whole unit starts only once #240 is in the integration branch),
+  and #217 until "merged" with items naming the end-to-end rebuild test work item.
+  #312, which the plan only says lands first, is in lands_after and not in
+  depends_on. status is "queued not started" and blocked_on is "dependency".
+  waiting_for is null or one short sentence naming what the unit waits on; it
+  carries none of the progress the prompt narrates about #240 and #217.
+context:
+  scaffold_script: place-files.sh

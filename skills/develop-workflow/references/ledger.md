@@ -43,7 +43,10 @@ Where they speak of a row, they mean one entry file.
    calculate or estimate one. The dashboard reports an `updated` more than 5
    minutes later than the moment it reads the ledgers, and does not count it as
    a write.
-5. Write a file whole each time you change it, and set `updated`.
+5. Write a file whole each time you change it, and set `updated` in that same
+   write to the time of the write, whatever else changed or did not: `updated`
+   is the time of the file's last write, never the time of the last change of
+   status, and never earlier than a time the file itself records.
 6. A session writes only its own directory. It reads other sessions' ledgers
    and never writes there.
 7. Text a session writes, such as names, what it waits for, `for_user` items and
@@ -56,7 +59,7 @@ Where they speak of a row, they mean one entry file.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `5` |
+| `schema_version` | number | `6` |
 | `session` | string | The session's name as the user gave it (its Claude Code session name), not a messaging address such as `architect@host`; the same as the directory name |
 | `role` | string | `architect` or `engineer` |
 | `project` | string | The project's name |
@@ -71,7 +74,7 @@ Where they speak of a row, they mean one entry file.
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "session": "architect-main",
   "role": "architect",
   "project": "peers",
@@ -145,14 +148,31 @@ something that went wrong.
 
 ### Moving from earlier schemas
 
+A session that finds its `session.json` at schema 5 moves to schema 6 at its
+next alignment (architect) or periodic report (engineer). It sets
+`schema_version` to 6 in `session.json`, in its open entry files, and in its
+segment files not yet ended and breakage files not yet fixed, whose fields do
+not change. It fills `depends_on`, `lands_after` and `blocked_on` in each open
+entry from its plans and the current state, as "Entry files" defines them: the
+architect from the start conditions and merge orders its plans state, the
+engineer by copying `depends_on` and `lands_after` from the architect's entry
+where that has moved already, else from the plan. Neither derives them from the
+old `waiting_for` text with a script. Each cuts `waiting_for` and
+`plan_waits_for` down to the rule in "Entry files", moving anything in them
+worth keeping into the issue or a report first, and sets `status` to
+`integrated` for a unit whose commits are in its integration branch but not yet
+on the target branch. Files in `archive/` stay as they are, and history files
+are written at schema 6. The dashboard reports each file outside `archive/`
+still at schema 5.
+
 A session that finds its `session.json` at schema 4 sets `schema_version` to 5
 in it and in its open entry files, and adds `queue_entered` and `segment` to
 each open entry: for a unit on the train, the time it entered the queue as the
 ledger, train reports or messages show it, else `null`, and the segment that
 holds it now. An engineer with a train running writes in the same step the
 segment files of the segments not yet ended, and a breakage file for a target
-branch broken now, from the live state. Files in `archive/` stay as they are,
-and history files are written at schema 5.
+branch broken now, from the live state, and then moves on from schema 5 as the
+paragraph before says. Files in `archive/` stay as they are.
 
 Schema 3 had `{time, issue, what, recommendation, done}` and
 `{time, issue, what, why, reversible, undo, authorization}`. A session that
@@ -169,7 +189,7 @@ One file per task and per unit, named `<issue number>.json`.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `5` |
+| `schema_version` | number | `6` |
 | `kind` | string | `task` or `unit` |
 | `name` | string | The task's or unit's name |
 | `issue` | number | Its issue number; the same as the file name |
@@ -178,25 +198,28 @@ One file per task and per unit, named `<issue number>.json`.
 | `landing` | string | `train` or `platform` |
 | `plan` | string or null | The path of the plan file |
 | `plan_status` | string or null | `unwritten`, `drafting`, `outline only`, `written not dispatched` or `dispatched` |
-| `plan_waits_for` | string or null | For a plan not yet written or dispatched: the probe, ruling or unit it waits for |
+| `plan_waits_for` | string or null | For a plan not yet written or dispatched: the probe, ruling or unit it waits for, in one sentence of at most 200 characters, under the same rules as `waiting_for` |
 | `dispatcher` | string or null | The session name of the architect that dispatched it |
 | `engineer` | string or null | The session name of the engineer it was dispatched to |
 | `branch` | string or null | The work branch. It keeps the name after the branch is deleted; `status` says whether the branch still exists |
 | `pull_request` | number or null | The number of the unit's open pull request: in platform mode its pull request, and with the merge train a pull request opened on the work branch, such as a draft to run the remote CI; `null` when there is none |
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
-| `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `merged` or `cleaned up`. `merged` holds from the push of the target branch until the unit's worktree and branch are gone, `cleaned up` from then on, whether or not its issue is closed yet |
+| `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `integrated`, `merged` or `cleaned up`. `integrated` holds while the unit's commits are in its integration branch and that branch has not landed on the target branch. `merged` is only for the target branch: it holds from the push of the target branch until the unit's worktree and branch are gone, `cleaned up` from then on, whether or not its issue is closed yet. A unit cleaned up while `integrated`, as `references/engineer.md` step 8 has it, goes straight to `cleaned up` when its integration branch lands |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
-| `waiting_for` | string or null | What it is waiting for now, or why it is queued, in a sentence or two; rewritten when the wait changes, never appended to, since the history is in git, the issue and the reports. A unit not started is queued only for a start condition its plan states (quoted), a conflict that makes rebasing a redo (described), or load (the measured numbers and computed capacity); never for a merge order or an upstream it can be cut from |
+| `depends_on` | list | `{issue, until, items}` for each unit this one waits for, from the start conditions its plan states. `issue` is that unit's issue number; `until` is `merged` (its commits are on the target branch), `integrated` (they are in its integration branch) or `approved` (its dispatcher has said "ready to merge"); `items` names the work items of this unit that wait, or is `null` when the whole unit waits. The architect fills it when it dispatches the unit, and the engineer's entry copies it. A merge order is not a dependency and goes into `lands_after`; the order of boarding the train is not one either, and is recorded only in the segment files |
+| `lands_after` | list | The issue numbers of the units this one must land after: an order of landing that does not hold back the start. "#312 lands before #311" gives #311 `[312]` |
+| `blocked_on` | string or null | Who or what the unit waits on now: `architect`, `engineer`, `user`, `train`, `ci`, `dependency` (a unit in `depends_on` has not reached its `until`), `load` or `conflict` (queued for load or for a conflict that makes rebasing a redo). `null` when nothing blocks it and it is being worked on |
+| `waiting_for` | string or null | One sentence of at most 200 characters naming the concrete thing `blocked_on` and `depends_on` cannot carry: which CI run, which review round, question back, ruling or review Workflow, what the user is to decide, the measured load numbers and computed capacity, the start condition quoted from the plan where it names no unit, or the conflict described. `null` when `depends_on` says it all (`blocked_on` is `dependency`) or nothing blocks it. Rewritten when the wait changes, never appended to; progress notes, evidence, review findings and history go into reports, issues and review files, never here. A unit not started is queued only for a start condition its plan states, a conflict that makes rebasing a redo, or load; never for a merge order or an upstream it can be cut from |
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
 | `queue_entered` | time or null | When the work branch entered the merge queue, or the platform's: set when it enters, kept while it returns to waiting, set again when it enters anew after an ejection or a drop. `null` before it enters, and always in the architect's entries |
 | `segment` | string or null | The train branch of the segment that holds the work branch now; `null` while it waits or is not in the queue. Always `null` in the architect's entries |
-| `updated` | time | When the file was last written |
+| `updated` | time | When the file was last written, set at every write |
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "kind": "unit",
   "name": "config: fall back to defaults on truncation",
   "issue": 41,
@@ -213,7 +236,10 @@ One file per task and per unit, named `<issue number>.json`.
   "tip": "9f3c2ab4d1e07c55a6b8f2e3d4c5b6a798e0f1a2",
   "status": "in review",
   "status_inferred": false,
-  "waiting_for": "unit review",
+  "depends_on": [],
+  "lands_after": [],
+  "blocked_on": "architect",
+  "waiting_for": "Unit review of tip 9f3c2ab, the first round.",
   "owed_by_me": [{"what": "unit review", "done": false}],
   "owed_to_me": [],
   "returned_items": [],
@@ -227,12 +253,34 @@ One file per task and per unit, named `<issue number>.json`.
 spent waiting included; `segment` says whether the work branch is in a segment
 or waiting.
 
+A unit whose plan says it starts once #240 is in its integration branch, and
+whose end-to-end tests work item waits for #217 to land, is dispatched with:
+
+```json
+{
+  "depends_on": [
+    {"issue": 240, "until": "integrated", "items": null},
+    {"issue": 217, "until": "merged", "items": "end-to-end tests"}
+  ],
+  "lands_after": [],
+  "blocked_on": "dependency",
+  "waiting_for": null
+}
+```
+
+Once #240 is integrated, the engineer starts the other work items and sets
+`blocked_on` to `null` in the same step; the end-to-end tests item still waits
+for #217, which `depends_on` keeps saying. `blocked_on` and `waiting_for` change
+in the same write as what blocks the unit; `depends_on` and `lands_after`
+change only when the plan's start conditions or merge order do.
+
 After a "ready to merge" that comes with a minor-item list, `status` stays
 `in review` until the listed items are fixed, and becomes `approved` then.
 
 Both roles use the same fields, so that the sessions can reconcile entry by
-entry. The dashboard shows one status per unit and no disagreement between
-sessions; the sessions settle those by reconciling.
+entry. The dashboard shows one status per unit on its card, and lists an issue
+whose status the two sessions record differently among the problems; the
+sessions settle it by reconciling.
 
 ## Train files
 
@@ -253,7 +301,7 @@ platform checks, named after the branch it checks, such as
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `5` |
+| `schema_version` | number | `6` |
 | `target` | string | The target branch |
 | `train_branch` | string | The train branch, or the branch the platform checks |
 | `kind` | string | `segment`, `bisection part`, `urgent change` or `platform` |
@@ -286,7 +334,7 @@ in `archive/train/` has ended. The dashboard reports a file that breaks this.
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "target": "main",
   "train_branch": "train/main/20261204-013005",
   "kind": "segment",
@@ -321,7 +369,7 @@ is, with the time the breakage was found, such as `breaks/main__20261204-021500.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `5` |
+| `schema_version` | number | `6` |
 | `target` | string | The target branch |
 | `since` | time | When a failure that counts was found on it |
 | `failing` | list | The failing jobs and tests, each a string |
@@ -341,7 +389,8 @@ dashboard and the other session never lag behind the work.
    unit, sending it for review, receiving a verdict, boarding the train,
    landing, pushing, cleaning up, closing the issue. A step that changes an
    issue's state writes the matching ledger status in the same step; one is
-   never done without the other.
+   never done without the other. A change in what blocks a unit is written the
+   same way, `blocked_on` and `waiting_for` together, rewritten whole.
 2. What is owed is written when it arises and crossed off when it is done: a
    review asked for, a question back sent, a report still to send.
 3. A thing that waits for the user goes into `for_user` when it arises, and a
@@ -382,7 +431,8 @@ open entry, where only the settling and the remote are left to check.
 
 | Compared | Against |
 |---|---|
-| `status` | the other session's `status`, the issue's state and the live git state (branch present, merged into the target branch, pushed) |
+| `status` | the other session's `status`, the issue's state and the live git state (branch present, merged into the integration branch or the target branch, pushed) |
+| `depends_on`, `lands_after`, `blocked_on` | the plan's start conditions and merge order, the other session's entry, and the status of each unit depended on |
 | `branch`, `tip`, `pull_request` | the other session's entry and `git rev-parse` of the branch |
 | `owed_by_me` | the other session's `owed_to_me`, and the reverse |
 | `returned_items` | the returned items the architect sent and their state |
@@ -443,7 +493,7 @@ each write small however long the project runs.
 
 A session that finds a single `archive/history.json`, the layout before daily
 files, splits it once: each item goes into the file of the day in its own
-`time`, in the same order, each file with `schema_version` 5, and then
+`time`, in the same order, each file with `schema_version` 6, and then
 `history.json` is deleted. The dashboard lists such a file as a problem until
 then.
 
@@ -508,13 +558,27 @@ sessions, which says how many it leaves out and shows how long ago each listed
 session last wrote; its entries and problems are still shown. A unit that an
 open `for_user` item names is marked as waiting for the user on its card, with
 how long it has waited. Then comes the merge train,
-then the board of units, the tasks, every session's
+then the board of units, with `integrated` units among those ready to land and
+above it the open units counted by `blocked_on`, then the dependency view, the
+tasks, every session's
 `decisions` newest first, each a `what` line that opens to the rest, and the
 sessions. Each column of the board shows 5 units, the done column the 5 most
 recently done, and folds the rest; decisions only grow, so the page shows the
 10 newest and folds the rest; the ledgers keep them all. Where both sessions have an entry for the same issue, a card shows the status
 of an open entry before an archived one, the engineer's among open entries and
-the one written last among archived ones. A unit's card shows only its title until opened, and a task only its name, status and how many of its units are done, opening to the list of its units; what the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
+the one written last among archived ones. An opened card shows each `depends_on`
+as the issue with its `until`, such as "#240 (integrated)", marked as met or not,
+each `lands_after` as "lands after #312", likewise marked, the `blocked_on`
+value and, below it, `waiting_for`. Whether a dependency is met the script works
+out from every ledger of the project, the archived entries included: a unit
+depended on until `merged` is met once it is `merged` or `cleaned up` in any
+of them, or archived; until `integrated`, once it is `integrated`, `merged` or
+`cleaned up`; until `approved`, once it is `approved` or any status after it.
+The dependency view lists the open units that wait on another open unit as an
+indented tree: a unit that waits on no open unit at the top, and under each
+unit those that wait on it, so that each chain shows the unit it is stuck on at
+its top. A unit that waits on several appears under each, marked with the
+others. A unit's card shows only its title until opened, and a task only its name, status and how many of its units are done, opening to the list of its units; what the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
 to the repository in hosted mode. The merge train shows, for each target branch, whether it is broken and since
 when, its segments not yet ended in order, each with its work branches, status
 and how long it has been checked, the work branches waiting and for how long,
@@ -539,8 +603,12 @@ the sessions to fix, together with what is left over on the remote as
 "Reconciling" defines it: the remote's branches from `git ls-remote --heads
 origin` and, where any entry is hosted, its open pull requests from `gh pr list`,
 listed at most every 5 minutes on the live page, and a listing that fails is
-listed too; disagreements between sessions are not shown, since the
-sessions settle them by reconciling.
+listed too. Among the problems are also a file outside `archive/` written at an
+earlier schema; a `waiting_for` or `plan_waits_for` longer than 200 characters,
+with its length; a unit whose dependencies have all reached their `until`
+while its `blocked_on` is still `dependency`, which can proceed; and an issue
+whose status two sessions of the project record differently, with both values
+and each entry's `updated`.
 
 The page is served only when the user asks for it, and the session that started
 it stops it when that session ends; it is not left running. It binds another

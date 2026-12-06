@@ -83,6 +83,9 @@ ENTRY_FIELDS = {
     "tip": (str, type(None)),
     "status": (str,),
     "status_inferred": (bool,),
+    "depends_on": (list,),
+    "lands_after": (list,),
+    "blocked_on": (str, type(None)),
     "waiting_for": (str, type(None)),
     "owed_by_me": (list,),
     "owed_to_me": (list,),
@@ -92,8 +95,14 @@ ENTRY_FIELDS = {
     "updated": (str,),
 }
 
-# Entries archived before schema 5 have no queue fields.
+# Entries written before schema 5 have no queue fields, and those before schema 6 no dependency fields.
 QUEUE_FIELDS = ("queue_entered", "segment")
+DEPENDENCY_FIELDS = ("depends_on", "lands_after", "blocked_on")
+
+ENTRY_ITEMS = {"depends_on": ("issue", "until", "items")}
+ENTRY_ITEM_ALLOWED = {"depends_on": {"until": {"merged", "integrated", "approved"}}}
+# waiting_for and plan_waits_for name what a unit waits on in one sentence, not its history.
+WAIT_TEXT_LIMIT = 200
 
 SEGMENT_FIELDS = {
     "schema_version": (int,),
@@ -136,9 +145,16 @@ BREAK_FIELDS = {
     "updated": (str,),
 }
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 # Files in archive/ are never rewritten, so those written under earlier schemas stay valid there.
-ARCHIVE_SCHEMA_VERSIONS = {3, 4, SCHEMA_VERSION}
+ARCHIVE_SCHEMA_VERSIONS = {3, 4, 5, SCHEMA_VERSION}
+
+# The statuses in the order a unit moves through them; a dependency has reached its `until`
+# once the unit it names has reached that status or one after it.
+STATUSES = ("queued not started", "implementing", "in review", "fixing", "approved", "on the train",
+            "integrated", "merged", "cleaned up")
+REACHED_FROM = {"approved": "approved", "integrated": "integrated", "merged": "merged"}
+LANDED = {"merged", "cleaned up"}
 
 ALLOWED = {
     "schema_version": {SCHEMA_VERSION},
@@ -148,10 +164,8 @@ ALLOWED = {
     "mode": {"local", "hosted"},
     "landing": {"train", "platform"},
     "plan_status": {"unwritten", "drafting", "outline only", "written not dispatched", "dispatched"},
-    "status": {
-        "queued not started", "implementing", "in review", "fixing",
-        "approved", "on the train", "merged", "cleaned up",
-    },
+    "status": set(STATUSES),
+    "blocked_on": {"architect", "engineer", "user", "train", "ci", "dependency", "load", "conflict"},
 }
 
 SEGMENT_ALLOWED = {
@@ -197,9 +211,13 @@ TRAIN_PREFIX = "train/"
 
 
 def entry_fields(entry):
-    """The fields an archived entry must have: those of the schema it was written under."""
-    if isinstance(entry, dict) and entry.get("schema_version") in (3, 4):
-        return {name: types for name, types in ENTRY_FIELDS.items() if name not in QUEUE_FIELDS}
+    """The fields an entry must have: those of the schema it was written under."""
+    version = entry.get("schema_version") if isinstance(entry, dict) else None
+    if version in (3, 4):
+        return {name: types for name, types in ENTRY_FIELDS.items()
+                if name not in QUEUE_FIELDS + DEPENDENCY_FIELDS}
+    if version == 5:
+        return {name: types for name, types in ENTRY_FIELDS.items() if name not in DEPENDENCY_FIELDS}
     return ENTRY_FIELDS
 
 
@@ -229,6 +247,9 @@ def check(obj, fields, where, archived=False, allowed=None, items=None, item_all
         elif name == "schema_version" and archived:
             if value not in ARCHIVE_SCHEMA_VERSIONS:
                 problems.append(f"{where}: field `{name}` has the value {value!r}, which is not allowed")
+        elif name == "schema_version" and value in ARCHIVE_SCHEMA_VERSIONS and value < SCHEMA_VERSION:
+            problems.append(f"{where}: written at schema {value}; move it to schema {SCHEMA_VERSION} as "
+                            "references/ledger.md, \"Moving from earlier schemas\", says")
         elif name in allowed and value is not None and value not in allowed[name]:
             problems.append(f"{where}: field `{name}` has the value {value!r}, which is not allowed")
     for name in obj:
@@ -250,7 +271,7 @@ def check(obj, fields, where, archived=False, allowed=None, items=None, item_all
                         and all(isinstance(option, str) for option in item["options"])):
                     problems.append(f"{where}: `{name}[{index}].options` is not a list of at least two options")
                 for key, values in item_allowed.get(name, {}).items():
-                    if key in item and item[key] not in values:
+                    if key in item and (isinstance(item[key], (list, dict)) or item[key] not in values):
                         problems.append(f"{where}: `{name}[{index}].{key}` has the value {item[key]!r}, "
                                         "which is not allowed")
     return problems
@@ -263,14 +284,43 @@ def read_json(path, where):
         return None, [f"{where}: cannot be read as JSON ({error})"]
 
 
+def is_issue(value):
+    """Whether a value is an issue number: an int, and not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def dependency_problems(entry, where):
+    """The ways the dependency fields and the wait texts of an open entry depart from the format."""
+    problems = []
+    for index, item in enumerate(entry.get("depends_on") if isinstance(entry.get("depends_on"), list) else []):
+        if not isinstance(item, dict):
+            continue
+        if "issue" in item and not is_issue(item["issue"]):
+            problems.append(f"{where}: `depends_on[{index}].issue` is not an issue number")
+        if "items" in item and not isinstance(item["items"], (str, type(None))):
+            problems.append(f"{where}: `depends_on[{index}].items` is neither a string nor null")
+    lands_after = entry.get("lands_after")
+    if isinstance(lands_after, list) and not all(is_issue(issue) for issue in lands_after):
+        problems.append(f"{where}: `lands_after` holds something other than issue numbers")
+    for name in ("waiting_for", "plan_waits_for"):
+        text = entry.get(name)
+        if isinstance(text, str) and len(text) > WAIT_TEXT_LIMIT:
+            problems.append(f"{where}: `{name}` is {len(text)} characters, over {WAIT_TEXT_LIMIT}; rewrite it as "
+                            "one sentence naming what it waits on, with progress and history left to the "
+                            "reports and the issue")
+    return problems
+
+
 def read_entry(path, where, archived=False):
     """Read and check one entry file; the entry is None where it is not a JSON object."""
     entry, problems = read_json(path, where)
     if entry is None:
         return None, problems
-    problems += check(entry, entry_fields(entry) if archived else ENTRY_FIELDS, where, archived)
+    problems += check(entry, entry_fields(entry), where, archived, items=ENTRY_ITEMS, item_allowed=ENTRY_ITEM_ALLOWED)
     if not isinstance(entry, dict):
         return None, problems
+    if not archived:
+        problems += dependency_problems(entry, where)
     if str(entry.get("issue")) != path.stem:
         problems.append(f"{where}: `issue` differs from the file name")
     if archived and entry.get("status") != "cleaned up":
@@ -741,6 +791,10 @@ def read_archived(ledgers, since):
     named |= {issue_of(e.get("task")) for s in sessions for e in s["entries"] if e.get("kind") == "unit"}
     named |= {issue_of(o.get("issue")) for s in sessions for g in s["segments"] for o in g.get("outcomes") or []
               if isinstance(o, dict) and o.get("outcome") == "landed"}
+    named |= {issue_of(d.get("issue")) for s in sessions for e in s["entries"]
+              for d in (e.get("depends_on") if isinstance(e.get("depends_on"), list) else []) if isinstance(d, dict)}
+    named |= {issue_of(n) for s in sessions for e in s["entries"]
+              for n in (e.get("lands_after") if isinstance(e.get("lands_after"), list) else [])}
     for index in range(len(ledgers)):
         for issue in sorted(n for n in named if n is not None):
             path = unread[index].pop(f"{issue}.json", None)
@@ -767,6 +821,77 @@ def read_archived(ledgers, since):
         session["archived"] = [mine[name] for name in sorted(mine)]
 
 
+def reached(status, until):
+    """Whether a unit at this status has reached a dependency's `until`."""
+    if status not in STATUSES or until not in REACHED_FROM:
+        return False
+    return STATUSES.index(status) >= STATUSES.index(REACHED_FROM[until])
+
+
+def furthest(views):
+    """The furthest status the entries of one issue record; an archived entry counts as cleaned up."""
+    statuses = ["cleaned up" if archived else entry.get("status") for entry, archived in views]
+    known = [status for status in statuses if status in STATUSES]
+    return max(known, key=STATUSES.index) if known else None
+
+
+def dependencies(sessions):
+    """Mark each entry's dependencies as met or not, and report what the sessions should act on.
+
+    Each entry gains `_depends_on`, its `depends_on` with the furthest status the
+    depended-on unit has reached in any ledger of the project and whether that meets
+    `until`, and `_lands_after`, with whether each unit it lands after has landed. The
+    problems are added to the sessions': a unit still blocked on dependencies that are
+    all met, and an issue whose status two sessions record differently.
+    """
+    views = {}
+    for s in sessions:
+        for entries, archived in ((s["entries"], False), (s["archived"], True)):
+            for entry in entries:
+                if is_issue(entry.get("issue")):
+                    views.setdefault(entry["issue"], []).append((entry, archived, s))
+    # A session with an open entry for an issue reopened later is read from that entry, not its archived one.
+    for issue, found in views.items():
+        reopened = [s for _, archived, s in found if not archived]
+        views[issue] = [(e, a, s) for e, a, s in found if not (a and any(s is r for r in reopened))]
+    status_of = {issue: furthest([(e, a) for e, a, _ in found]) for issue, found in views.items()}
+
+    for s in sessions:
+        for entries, archived in ((s["entries"], False), (s["archived"], True)):
+            for entry in entries:
+                needs = []
+                for item in entry.get("depends_on") if isinstance(entry.get("depends_on"), list) else []:
+                    if not isinstance(item, dict):
+                        continue
+                    status = status_of.get(item.get("issue")) if is_issue(item.get("issue")) else None
+                    needs.append({"issue": item.get("issue"), "until": item.get("until"), "items": item.get("items"),
+                                  "status": status, "met": status is not None and reached(status, item.get("until"))})
+                after = [{"issue": issue, "status": status_of.get(issue), "met": status_of.get(issue) in LANDED}
+                         for issue in (entry.get("lands_after") if isinstance(entry.get("lands_after"), list) else [])
+                         if is_issue(issue)]
+                entry["_depends_on"], entry["_lands_after"] = needs, after
+                if not archived and needs and all(n["met"] for n in needs) and entry.get("blocked_on") == "dependency":
+                    met = ", ".join(f"#{n['issue']} {n['status']}" for n in needs)
+                    s["problems"].append(f"{s['dir']}/{entry.get('issue')}.json: every dependency has reached its "
+                                         f"`until` ({met}) while `blocked_on` is 'dependency'; the unit can proceed")
+
+    for issue in sorted(views):
+        found = views[issue]
+        for i, (first, first_archived, one) in enumerate(found):
+            for second, second_archived, other in found[i + 1:]:
+                if one is other or (first_archived and second_archived):
+                    continue
+                if first.get("status") == second.get("status"):
+                    continue
+                pair = sorted([(one, first, first_archived), (other, second, second_archived)],
+                              key=lambda p: ((p[0]["session"] or {}).get("role") != "architect", p[0]["dir"]))
+                described = " and ".join(
+                    f"{p[0]['dir']}{'/archive' if p[2] else ''}/{issue}.json has {p[1].get('status')!r} "
+                    f"(updated {p[1].get('updated')})" for p in pair)
+                pair[0][0]["problems"].append(f"#{issue}: the sessions record different statuses: {described}; "
+                                              "reconcile as references/ledger.md, \"Reconciling\", says")
+
+
 def load(project, now=None, remote=None):
     """Collect every session's ledger under <project>/.workflow/ledgers/: what is open, and what the window needs."""
     now = now or datetime.datetime.now().astimezone()
@@ -778,6 +903,7 @@ def load(project, now=None, remote=None):
                    for directory in sorted(p for p in root.iterdir() if p.is_dir())]
         read_archived(ledgers, since)
         sessions = [session for _, session in ledgers]
+        dependencies(sessions)
     # The archived entries read are only the recent ones; a repository named in session.json is hosted too.
     hosted = any(e.get("mode") == "hosted" for s in sessions for e in s["entries"] + s["archived"]) or \
         any(isinstance(s["session"], dict) and isinstance(s["session"].get("repository"), str) for s in sessions)

@@ -1,5 +1,5 @@
 {
- "schema_version": 5,
+ "schema_version": 6,
  "kind": "unit",
  "name": "log: configurable level",
  "issue": 62,
@@ -16,6 +16,9 @@
  "tip": "8b41d07",
  "status": "approved",
  "status_inferred": false,
+ "depends_on": [],
+ "lands_after": [],
+ "blocked_on": "train",
  "waiting_for": null,
  "owed_by_me": [],
  "owed_to_me": [],

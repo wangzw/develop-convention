@@ -1,5 +1,5 @@
 {
- "schema_version": 5,
+ "schema_version": 6,
  "kind": "unit",
  "name": "unit 73",
  "issue": 73,
@@ -16,6 +16,9 @@
  "tip": "c73c73c",
  "status": "implementing",
  "status_inferred": false,
+ "depends_on": [],
+ "lands_after": [],
+ "blocked_on": null,
  "waiting_for": null,
  "owed_by_me": [],
  "owed_to_me": [],
