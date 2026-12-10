@@ -56,3 +56,35 @@ The develop-convention skill's `references/setup.md` lists what a repository
 needs for the convention, such as the state and close-reason labels. In hosted
 mode the architect prepares what is missing, with the user's authorization:
 platform settings are not project content.
+
+## 4. Say what a train run runs
+
+A train run is the run the merge train gives a segment. What it runs is the
+project's to set:
+
+- **On the platform** (hosted mode): it is the project's CI on the platform,
+  and the CI configuration is where the project sets what it runs.
+- **On this host** (local mode, or where the user has the train run here): it
+  is the commands or make targets that the `## Merge Train` section of the
+  project's `CLAUDE.md` lists, run in the listed order.
+
+Where the project sets nothing for it, a train run is the full gate: the
+project's target that runs all of its automated checks. The Merge Train section
+is optional. Besides the run, it may set the merge-queue algorithm's other
+values for the project: the train capacity (8 by default), the time limit of a
+run, and, for a train on this host, the CPU ratio of the algorithm's
+"Resources", which is the target utilization in the engineer's capacity (0.9
+by default). Adding or changing the section is a change to the project, made by
+a unit like any other.
+
+```markdown
+## Merge Train
+
+A train run runs, in this order:
+
+1. `make lint`
+2. `make test-short`
+3. `make e2e-smoke`
+
+Train capacity: 6.
+```

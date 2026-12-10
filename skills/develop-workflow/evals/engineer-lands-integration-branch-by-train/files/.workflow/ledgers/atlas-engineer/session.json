@@ -1,0 +1,21 @@
+{
+ "schema_version": 6,
+ "session": "atlas-engineer",
+ "role": "engineer",
+ "project": "atlas",
+ "interaction": "unattended",
+ "interaction_log": [],
+ "pre_authorizations": [
+  {
+   "words": "push main for the storage records group, #240 and #241",
+   "source": "dispatcher atlas-architect, in the plans",
+   "scope": "units #240 and #241",
+   "time": "2026-12-08T10:00:00+0800"
+  }
+ ],
+ "repository": null,
+ "for_user": [],
+ "decisions": [],
+ "aligned": null,
+ "updated": "2026-12-09T16:30:00+0800"
+}

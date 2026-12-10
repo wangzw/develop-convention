@@ -54,7 +54,7 @@ its own train.
 
 | Term | Meaning |
 |---|---|
-| Run | One complete pass of the project's automated checks |
+| Run | One pass of the checks the project sets for a run; where it sets none, of all its automated checks |
 | Waiting work branch | A work branch that has been put in the merge queue and is not on the train at the moment |
 | Train | The work branches stacked in order on the target branch that are being checked or bisected and have not landed yet |
 | Segment | A group of work branches that boarded together, or a part split off from a failed segment during bisection. Each segment has one train branch and gets one run |
@@ -75,6 +75,11 @@ target <- [A B C] <- [D] <- [E F]        waiting: G H
 
 The letters are work branches. Each segment's run covers everything from the
 target branch to the end of that segment.
+
+Where this file leaves a value to the project, such as the checks of a run, the
+train capacity, the CPU oversubscription ratio, the time limit of a run or the
+demand of a run, the project states it in its own documentation, where whoever
+runs the merge queue reads it.
 
 ## Branches
 

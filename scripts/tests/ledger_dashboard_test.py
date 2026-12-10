@@ -442,6 +442,16 @@ class Trains(unittest.TestCase):
         self.assertEqual([s["train_branch"] for s in train["recent"]][:3],
                          ["train/main/20261204-090000", "train/main/20261204-060000", "train/main/20261204-063000"])
 
+    def test_integration_group_waits_under_its_units(self):
+        # The units of an integration group keep `integrated` while their integration branch is in the queue.
+        self.build()
+        for issue, queued, held in ((240, at(0, 5), None), (241, at(0, 5), None),
+                                    (250, at(0, 20), "train/main/20261204-113000"), (260, None, None)):
+            (self.eng / f"{issue}.json").write_text(json.dumps(entry(issue, queued, held, "integrated")))
+        data = L.load(self.root, now=NOW)
+        self.assertEqual([w["issue"] for w in data["trains"]["waiting"]], [85, 240, 241])
+        self.assertEqual(data["sessions"][0]["problems"], [])
+
     def test_metrics_over_the_last_day(self):
         day = self.build()["trains"]["targets"]["main"]["metrics"]["24h"]
         self.assertEqual(day["units_landed"], 3)

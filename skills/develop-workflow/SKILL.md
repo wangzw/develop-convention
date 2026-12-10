@@ -55,8 +55,10 @@ acting.
 ## Set the project up
 
 What the workflow needs from a project is prepared once: git ignores
-`.workflow/`, permission allow rules let the outward commands run, and the
-convention's setup is in place. `references/setup.md` says how; the architect
+`.workflow/`, permission allow rules let the outward commands run, the
+convention's setup is in place, and the project says what a merge-train run
+runs where it is to be other than the full gate. `references/setup.md` says
+how; the architect
 sees to it at its first task in a project, and again where a session-start check
 finds part of it missing, such as on a new machine.
 

@@ -1,0 +1,40 @@
+{
+ "schema_version": 6,
+ "kind": "unit",
+ "name": "storage: migrate old records",
+ "issue": 241,
+ "task": null,
+ "mode": "local",
+ "landing": "train",
+ "plan": ".workflow/atlas/241-plan.md",
+ "plan_status": "dispatched",
+ "plan_waits_for": null,
+ "dispatcher": "atlas-architect",
+ "engineer": "atlas-engineer",
+ "branch": "feature/241-migrate-old-records",
+ "pull_request": null,
+ "tip": "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6",
+ "status": "integrated",
+ "status_inferred": false,
+ "depends_on": [
+  {
+   "issue": 240,
+   "until": "integrated",
+   "items": null
+  }
+ ],
+ "lands_after": [],
+ "blocked_on": null,
+ "waiting_for": null,
+ "owed_by_me": [
+  {
+   "what": "review of the integration branch at its tip",
+   "done": false
+  }
+ ],
+ "owed_to_me": [],
+ "returned_items": [],
+ "queue_entered": null,
+ "segment": null,
+ "updated": "2026-12-09T16:30:00+0800"
+}

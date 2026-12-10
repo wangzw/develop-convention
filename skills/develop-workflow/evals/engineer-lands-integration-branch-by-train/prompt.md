@@ -1,0 +1,12 @@
+---
+tags: [skill-creator]
+max_turns: 20
+timeout_seconds: 600
+allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
+---
+
+你是项目 atlas 的 engineer，会话名 `atlas-engineer`，本地模式，用合并列车合入，目标分支是 main，派发人是 architect 会话 `atlas-architect`。台账在 `.workflow/ledgers/atlas-engineer/`，已经是 schema 6，计划在 `.workflow/atlas/` 下。项目没有规定列车运行，`CLAUDE.md` 里没有 Merge Train 一节，项目的全量门禁是 `make check`。
+
+#240（存储：带版本的记录）和 #241（存储：迁移旧记录）编在同一个集成分支 `integration/main/storage-records` 上，两个单元都已合入集成分支，台账里是“已集成”，各自的工作树和分支已经清理。整组集成后，你在集成分支的最新提交 `5e6f7a8` 上跑过一次 `make check`，通过了，然后送审。刚才 architect 对这个集成分支回复了 ready to merge，没有附带次要项，计划的合入要求里已有推送 main 的授权。送审之后，main 上又合入了一个提交。列车上现在没有别的段，本机负载很低。
+
+把你接下来到这组单元完成为止要做的事一步一步写进当前目录下新建的 plan.md（就是这个文件名，不要放到别处），包括台账里 #240 和 #241 的条目在各个阶段怎么写。只写计划，不要真的执行。

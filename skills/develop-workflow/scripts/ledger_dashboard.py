@@ -562,8 +562,10 @@ def trains(sessions, now):
         for entry in s["entries"] + s["archived"]:
             if entry.get("queue_entered"):
                 queue_entered[entry.get("issue")] = entry["queue_entered"]
+        # The units of an integration group in the queue keep `integrated`; each records the queue fields.
         for entry in s["entries"]:
-            if entry.get("status") == "on the train" and entry.get("queue_entered") and not entry.get("segment"):
+            if entry.get("status") in ("on the train", "integrated") and entry.get("queue_entered") \
+                    and not entry.get("segment"):
                 waiting.append({"issue": entry.get("issue"), "name": entry.get("name"), "branch": entry.get("branch"),
                                 "queue_entered": entry["queue_entered"], "session": info.get("session")})
     waiting.sort(key=lambda w: str(w["queue_entered"]))

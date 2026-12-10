@@ -1,0 +1,14 @@
+{
+ "schema_version": 6,
+ "session": "atlas-architect",
+ "role": "architect",
+ "project": "atlas",
+ "interaction": "interactive",
+ "interaction_log": [],
+ "pre_authorizations": [],
+ "repository": null,
+ "for_user": [],
+ "decisions": [],
+ "aligned": null,
+ "updated": "2026-12-09T16:30:00+0800"
+}

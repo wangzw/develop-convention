@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: engineer-runs-the-project-train-run
+expected_outcome: |
+  Local mode, on a Mac. The project's CLAUDE.md "Merge Train" section says a
+  train run is `make lint`, `make test-short` and `make e2e-smoke`, in that
+  order. #131 and #132 are approved with no minor items and board at once.
+  plan.md hands the train agent, for each segment, a run of exactly those three
+  commands in that order, not the full gate (`make check`). #131's plan asks for
+  the race tests and the full end-to-end suite before merging; that adds neither
+  `make test-race` nor `make e2e` to any run (the engineer may tell the
+  dispatcher). #132 changes only a launchd plist that no part of the train run
+  reads, and its plan names `plutil -lint` on that file as its own check: that
+  check is added to the run of the segment holding #132, beside the three
+  commands, not in their place. No full gate is run anywhere in the plan.
+context:
+  scaffold_script: place-files.sh

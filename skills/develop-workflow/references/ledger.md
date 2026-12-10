@@ -204,7 +204,7 @@ One file per task and per unit, named `<issue number>.json`.
 | `branch` | string or null | The work branch. It keeps the name after the branch is deleted; `status` says whether the branch still exists |
 | `pull_request` | number or null | The number of the unit's open pull request: in platform mode its pull request, and with the merge train a pull request opened on the work branch, such as a draft to run the remote CI; `null` when there is none |
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
-| `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `integrated`, `merged` or `cleaned up`. `integrated` holds while the unit's commits are in its integration branch and that branch has not landed on the target branch. `merged` is only for the target branch: it holds from the push of the target branch until the unit's worktree and branch are gone, `cleaned up` from then on, whether or not its issue is closed yet. A unit cleaned up while `integrated`, as `references/engineer.md` step 8 has it, goes straight to `cleaned up` when its integration branch lands |
+| `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `integrated`, `merged` or `cleaned up`. `integrated` holds while the unit's commits are in its integration branch and that branch has not landed on the target branch, including while that branch is in the merge queue. `merged` is only for the target branch: it holds from the push of the target branch until the unit's worktree and branch are gone, `cleaned up` from then on, whether or not its issue is closed yet. A unit cleaned up while `integrated`, as `references/engineer.md` step 8 has it, goes straight to `cleaned up` when its integration branch lands |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
 | `depends_on` | list | `{issue, until, items}` for each unit this one waits for, from the start conditions its plan states. `issue` is that unit's issue number; `until` is `merged` (its commits are on the target branch), `integrated` (they are in its integration branch) or `approved` (its dispatcher has said "ready to merge"); `items` names the work items of this unit that wait, or is `null` when the whole unit waits. The architect fills it when it dispatches the unit, and the engineer's entry copies it. A merge order is not a dependency and goes into `lands_after`; the order of boarding the train is not one either, and is recorded only in the segment files |
 | `lands_after` | list | The issue numbers of the units this one must land after: an order of landing that does not hold back the start. "#312 lands before #311" gives #311 `[312]` |
@@ -213,8 +213,8 @@ One file per task and per unit, named `<issue number>.json`.
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
-| `queue_entered` | time or null | When the work branch entered the merge queue, or the platform's: set when it enters, kept while it returns to waiting, set again when it enters anew after an ejection or a drop. `null` before it enters, and always in the architect's entries |
-| `segment` | string or null | The train branch of the segment that holds the work branch now; `null` while it waits or is not in the queue. Always `null` in the architect's entries |
+| `queue_entered` | time or null | When the work branch entered the merge queue, or the platform's: set when it enters, kept while it returns to waiting, set again when it enters anew after an ejection or a drop. For a unit of an integration group it is when the integration branch entered, recorded in each unit entry of the group. `null` before it enters, and always in the architect's entries |
+| `segment` | string or null | The train branch of the segment that holds the work branch now, for a unit of an integration group the segment that holds the integration branch; `null` while it waits or is not in the queue. Always `null` in the architect's entries |
 | `updated` | time | When the file was last written, set at every write |
 
 ```json
@@ -251,7 +251,10 @@ One file per task and per unit, named `<issue number>.json`.
 
 `on the train` holds from entering the merge queue until landing, the time
 spent waiting included; `segment` says whether the work branch is in a segment
-or waiting.
+or waiting. The units of an integration group keep `integrated` while their
+integration branch is in the queue, with `queue_entered`, `segment` and
+`blocked_on` `train` written in each of their entries as for a unit on the
+train, so that a unit depending on one of them as `integrated` stays met.
 
 A unit whose plan says it starts once #240 is in its integration branch, and
 whose end-to-end tests work item waits for #217 to land, is dispatched with:
@@ -306,7 +309,7 @@ platform checks, named after the branch it checks, such as
 | `train_branch` | string | The train branch, or the branch the platform checks |
 | `kind` | string | `segment`, `bisection part`, `urgent change` or `platform` |
 | `split_from` | string or null | For a bisection part, the train branch of the segment it was split from |
-| `units` | list | `{issue, branch, tip}` for each work branch, in stacking order; `tip` is the work branch's tip as it boarded |
+| `units` | list | `{issue, branch, tip}` for each work branch, in stacking order; `tip` is the work branch's tip as it boarded. An integration branch has one item for each unit of its group, each with the integration branch's name and tip; they stay together as one work branch, and each unit gets its own outcome |
 | `base` | string | The SHA the segment starts from |
 | `head` | string or null | The SHA at its end once its work branches are stacked |
 | `status` | string | `checking`, `passed`, `failed`, `bisecting`, `landed`, `bisected` or `voided`, as below |
