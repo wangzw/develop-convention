@@ -1,4 +1,6 @@
-# 合并队列
+# 合并队列（已归档）
+
+本文记录的算法已由 merge-train 工具实现，不再是当前行为的依据；train 模式现在的落地方式见 `skills/develop-convention` 的“Find out which merge queue the repository uses”一节。本文仅作历史记录保留。
 
 本文定义合并队列的算法和它使用的分支。本文不规定用什么工具实现。
 
