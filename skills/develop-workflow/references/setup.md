@@ -24,8 +24,8 @@ workflow runs are allowed beforehand by permission allow rules.
 
 | Role | Commands, as far as the project needs them |
 |---|---|
-| Engineer | Pushing the target branch (`git push origin <target branch>`); deleting the remote branches its work pushed (`git push origin --delete <branch>`); in hosted mode, updating, commenting on and closing the issues dispatched to it, and commenting on the issues of known intermittent tests (`gh issue edit`, `gh issue comment`, `gh issue close`); in platform mode, opening pull requests (`gh pr create`); the project's deploy command, where it deploys |
-| Architect | In hosted mode, filing, editing, commenting on and closing the issues of its units (`gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`), setting their type (`gh api` on the issue), and creating the convention's labels (`gh label create`) |
+| Engineer | In train mode, pushing the segment branches it builds (`git push origin train/<target branch>/*`) and calling the merge-train tool's `train.submit`, `train.cancel`, `train.retry` and `train.accept` operations; in platform mode, opening pull requests (`gh pr create`); deleting the remote branches its work pushed (`git push origin --delete <branch>`); updating, commenting on and closing the issues dispatched to it, and commenting on the issues of known intermittent tests (`gh issue edit`, `gh issue comment`, `gh issue close`); the project's deploy command, where it deploys |
+| Architect | Filing, editing, commenting on and closing the issues of its units (`gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`), setting their type (`gh api` on the issue), and creating the convention's labels (`gh label create`) |
 
 - **Where.** The project's `.claude/settings.local.json`, under
   `permissions.allow`, on every machine a session of the project runs on. The
@@ -53,38 +53,9 @@ workflow runs are allowed beforehand by permission allow rules.
 ## 3. Prepare what the convention needs
 
 The develop-convention skill's `references/setup.md` lists what a repository
-needs for the convention, such as the state and close-reason labels. In hosted
-mode the architect prepares what is missing, with the user's authorization:
-platform settings are not project content.
-
-## 4. Say what a train run runs
-
-A train run is the run the merge train gives a segment. What it runs is the
-project's to set:
-
-- **On the platform** (hosted mode): it is the project's CI on the platform,
-  and the CI configuration is where the project sets what it runs.
-- **On this host** (local mode, or where the user has the train run here): it
-  is the commands or make targets that the `## Merge Train` section of the
-  project's `CLAUDE.md` lists, run in the listed order.
-
-Where the project sets nothing for it, a train run is the full gate: the
-project's target that runs all of its automated checks. The Merge Train section
-is optional. Besides the run, it may set the merge-queue algorithm's other
-values for the project: the train capacity (8 by default), the time limit of a
-run, and, for a train on this host, the CPU ratio of the algorithm's
-"Resources", which is the target utilization in the engineer's capacity (0.9
-by default). Adding or changing the section is a change to the project, made by
-a unit like any other.
-
-```markdown
-## Merge Train
-
-A train run runs, in this order:
-
-1. `make lint`
-2. `make test-short`
-3. `make e2e-smoke`
-
-Train capacity: 6.
-```
+needs for the convention, such as the state and close-reason labels, and, in
+train mode, the merge-train tool itself. The architect prepares what is
+missing, with the user's authorization: platform settings and the merge-train
+tool's own setup are not project content. A train run's checks are whatever
+the target branch's branch protection or rulesets mark required; the project
+sets those on GitHub, not through this workflow or the project's `CLAUDE.md`.

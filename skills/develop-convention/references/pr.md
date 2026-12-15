@@ -1,8 +1,8 @@
 # Pull requests
 
 This file applies only in platform mode, where the repository uses the hosting
-platform's merge queue. In train mode no pull request is opened per work branch;
-see `merge-queue.md`.
+platform's merge queue. In train mode no pull request is opened per work
+branch.
 
 Acceptance and delivery are defined in `issue.md`. Work-branch naming is in
 `SKILL.md`.
@@ -88,9 +88,9 @@ restricted any further.
 | Merged | A merged pull request |
 | Closed | A pull request that is closed and not merged |
 
-A check request opened by the merge queue is also a GitHub pull request, but it
-is not a pull request in the sense of this file, and the table above does not
-apply to it. See `merge-queue.md`.
+A check request opened by the merge train is also a GitHub pull request, but
+it is not a pull request in the sense of this file, and the table above does
+not apply to it.
 
 Keeping the history linear on GitHub means merging without a merge commit:
 either a squash merge or a rebase merge.

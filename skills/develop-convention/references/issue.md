@@ -1,7 +1,7 @@
 # Issues
 
 Contents: types, attributes, body, states, transitions, acceptance and delivery,
-close reasons, relations between issues, on GitHub, without a hosting platform.
+close reasons, relations between issues, on GitHub.
 
 ## Types
 
@@ -189,8 +189,7 @@ After delivery, who closes the issue and how is not specified.
 What acceptance looks at depends on how the repository merges. In platform mode
 the initiator reviews a pull request, and only one that is ready for review; see
 `pr.md`. In train mode the handler states the target branch when requesting
-acceptance, and the initiator compares the work branch with it; see
-`merge-queue.md`.
+acceptance, and the initiator compares the work branch with it.
 
 ## Close reasons
 
@@ -327,20 +326,3 @@ the permission or by automation; how is not specified. The initiator might edit
 the body or comment to tell the handler, labels might be tidied up periodically,
 or a bot triggered by the close might do it. An initiator without the
 permission cannot reopen the issue.
-
-## Without a hosting platform
-
-Where the project is not hosted on a platform, an issue is a file. Everything
-above applies unchanged; only the representation differs.
-
-1. One Markdown file per issue, named `<number>.md`, all in one directory the
-   project chooses. Numbers start at 1, go up by one, and are never reused.
-2. The file opens with the attributes, one per line: title, type, initiator,
-   handler, state, close reason, target version, and the relations (parent,
-   depends on).
-3. The state line takes the place of the labels and of open and closed. It is
-   one of `Pending`, `In progress`, `Needs info`, `Needs acceptance` and
-   `Closed`.
-4. The body follows, with the same sections and headings. Comments are appended
-   under a `Comments` heading, each with its author and time.
-5. There are no pull requests, and changes land through the merge train.

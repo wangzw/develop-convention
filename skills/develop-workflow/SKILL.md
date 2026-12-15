@@ -5,14 +5,14 @@ description: >-
   architect designs with the user, breaks a task into units, files an issue and
   writes a plan for each, dispatches it, answers questions and reviews the
   result; the engineer implements with worktrees and Workflows, sends work for
-  review, runs the merge train, merges and cleans up. Use this skill at the
-  start of every session that is the architect or the engineer of a project,
-  again when such a session resumes or its context has been compacted, and
-  before dispatching work to another session, taking a dispatch, reviewing a
-  unit or merging one. Also use it when the user says "you are the architect",
-  "you are the engineer", or asks how the two roles divide the work. It builds
-  on the develop-convention skill and works the same way whether or not the
-  project is hosted on a platform.
+  review, submits it to the merge train, lands it and cleans up. Use this
+  skill at the start of every session that is the architect or the engineer
+  of a project, again when such a session resumes or its context has been
+  compacted, and before dispatching work to another session, taking a
+  dispatch, reviewing a unit or merging one. Also use it when the user says
+  "you are the architect", "you are the engineer", or asks how the two roles
+  divide the work. It builds on the develop-convention skill, for a project
+  hosted on GitHub.
 ---
 
 # Develop workflow
@@ -55,27 +55,21 @@ acting.
 ## Set the project up
 
 What the workflow needs from a project is prepared once: git ignores
-`.workflow/`, permission allow rules let the outward commands run, the
-convention's setup is in place, and the project says what a merge-train run
-runs where it is to be other than the full gate. `references/setup.md` says
+`.workflow/`, permission allow rules let the outward commands run, and the
+convention's setup is in place. `references/setup.md` says
 how; the architect
 sees to it at its first task in a project, and again where a session-start check
 finds part of it missing, such as on a new machine.
 
-## One model, with or without a hosting platform
+## Landing mode
 
-The model and the workflow are the same whether or not the project is hosted.
-Issues, work branches and the merge train work identically. The two modes
-differ only in where things are kept:
-
-| Mode | When | Issues are | Landing |
-|---|---|---|---|
-| Local | The project is not hosted on GitHub, or the user refuses the platform, or the project's `CLAUDE.md` says `Mode: local` | Files in `.workflow/issues/` under the project root, as the convention describes for a project without a hosting platform | The merge train |
-| Hosted | The project is hosted on GitHub | On GitHub | The merge train; or pull requests and the platform's merge queue where the repository can use it |
-
-The architect decides the mode at the start of each task and writes it into the
-plan and into the `mode` of each ledger entry. The engineer goes by what the plan states and does not infer the mode
-from the platform.
+The project is hosted on GitHub, and its issues are there. Landing is one of
+two mechanisms, decided by whether the repository can use the hosting
+platform's merge queue (develop-convention, "Find out which merge queue the
+repository uses"): the platform's own queue, or the merge-train tool. The
+architect decides which at the start of each task and writes it into the
+plan and into the `landing` of each ledger entry. The engineer goes by what
+the plan states and does not infer it from the platform itself.
 
 ## Where working files live
 
@@ -89,7 +83,6 @@ temporary files go in `.workflow/tmp/`.
 | Plans, drafts, interface lists | `.workflow/<topic>/` |
 | Each session's ledger | `.workflow/ledgers/<session name>/`, one JSON file per entry |
 | The ledger dashboard | `.workflow/dashboard.html` |
-| Issues in local mode | `.workflow/issues/<number>.md` |
 | Throwaway copies | `.workflow/scratch/<task-name>/` |
 | Temporary files, such as an issue or comment body for `gh` | `.workflow/tmp/` |
 
@@ -162,8 +155,8 @@ ask for the difference in one request:
 
 | Session | Can foresee, as far as the project needs it |
 |---|---|
-| Architect | In hosted mode, filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
-| Engineer | Pushing the target branch after a segment lands, and after an approved fix or revert lands directly on a broken target branch; deleting the remote branches its work pushed; in hosted mode, commenting on the issues of known intermittent tests with a train run's failure; where the train runs on the platform, pushing train branches and opening and ending their check requests; in platform mode, opening pull requests; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
+| Architect | Filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
+| Engineer | In train mode, pushing the segment branches it builds and calling the merge-train tool's `train.submit`, `train.cancel`, `train.retry` and `train.accept` operations; in platform mode, opening pull requests; deleting the remote branches its work pushed; commenting on the issues of known intermittent tests with a train run's failure; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
 
 - The request is made with AskUserQuestion: the user is present at session
   start and can answer item by item. The question itself states each item and

@@ -12,12 +12,8 @@ rely on it.
 .workflow/ledgers/<session name>/
 ├── session.json             one per session
 ├── <issue number>.json      one per open task and unit
-├── train/                   engineer only: one file per segment not yet ended
-├── breaks/                  engineer only: one file per breakage of a target branch not yet fixed
 └── archive/
     ├── <issue number>.json  settled entries, moved here unchanged
-    ├── train/               ended segments
-    ├── breaks/              fixed breakages
     └── history/
         └── <YYYY-MM-DD>.json  for_user items dealt with and earlier decisions, archived that day
 ```
@@ -59,14 +55,14 @@ Where they speak of a row, they mean one entry file.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `6` |
+| `schema_version` | number | `7` |
 | `session` | string | The session's name as the user gave it (its Claude Code session name), not a messaging address such as `architect@host`; the same as the directory name |
 | `role` | string | `architect` or `engineer` |
 | `project` | string | The project's name |
 | `interaction` | string | `interactive` or `unattended` |
 | `interaction_log` | list | `{event, time, words}` each time the user puts the session into unattended mode or takes it out: `event` is `entered` or `exited`, `words` the user's exact words. Nothing else goes here; an engineer, always unattended, leaves it empty |
 | `pre_authorizations` | list | `{words, source, scope, time}`: the exact words, where they come from, and what they cover. `source` is `user, in session` for the user's own words, the pre-authorization at session start included; `scope` says until when it holds (this session, this task, or until withdrawn), and a new session removes the entries whose scope has ended; an engineer writes `dispatcher <session name>, in the plan` or `dispatcher <session name>, in an answer` for what its architect granted. Such dispatcher grants are kept here too but are not pre-authorization; they never stand in for the session-start request |
-| `repository` | string or null | In hosted mode, the repository as `<owner>/<name>`, for links to its issues and pull requests; `null` in local mode |
+| `repository` | string | The repository as `<owner>/<name>`, for links to its issues and pull requests |
 | `for_user` | list | `{time, issue, what, context, problem, options, recommendation, done}`: each thing that waits for the user, such as an action set aside for lack of authorization, a confirmation the session needs, or a permission rule to add, written as "Items for the user and decisions" says. `issue` is a number, a list of numbers for an item that holds up several units (such as a grouped block, "When a tool call is blocked" in SKILL.md), or `null`; `recommendation` is the option the session suggests and why; `done` turns `true` once the user has dealt with it |
 | `decisions` | list | `{time, issue, what, context, problem, options, chosen, why, reversible, undo, authorization}`: each real choice the session made on its own, such as a speculative decision in unattended mode or a choice the plan left to it, recorded and written as "Items for the user and decisions" says. `chosen` is the option taken, `why` why it and not the others; `reversible` is `true` or `false`, `undo` says how to undo it, `authorization` names the grant it relied on, if any. A decision stands unless the user objects; there is no ratification step |
 | `aligned` | object or null | `{time, main}`: when the session last aligned, and in `main` the SHA of the remote target branch at that moment (the field is named `main` whatever the target branch is called). The next alignment looks only at what came after it; `null` before the first alignment |
@@ -74,7 +70,7 @@ Where they speak of a row, they mean one entry file.
 
 ```json
 {
-  "schema_version": 6,
+  "schema_version": 7,
   "session": "architect-main",
   "role": "architect",
   "project": "peers",
@@ -140,13 +136,33 @@ had chosen between them already: not this skill or the conventions it builds
 on, the project's rules, the plan, or a ruling by the user or the dispatcher.
 The test is whether every session following the same rules would have done the
 same; if so, it is not a decision. Filing a Bug issue for a suspected defect,
-bisecting a failed train run, rerunning a job after an infrastructure failure
+judging a segment's failure, rerunning a job after an infrastructure failure
 and asking back about an ambiguity are such actions: they go into the usual
 report and where the work is recorded (the unit's entry, the issue), never into
 `decisions`. Neither does an event, such as a landing, a status change or
 something that went wrong.
 
 ### Moving from earlier schemas
+
+A session that finds its `session.json` at schema 6 moves to schema 7 at its
+next alignment (architect) or periodic report (engineer), now that landing
+through the merge train goes through the merge-train tool (`references/engineer.md`,
+"Merge train") instead of a hand-run algorithm. It sets `schema_version` to 7
+in `session.json` and in its open entry files. In each open entry it deletes
+`mode`, which no longer applies now that every project this skill covers is
+hosted on GitHub. Where `segment` held a train branch name, it renames the
+field to `segment_branch` and adds `segment_id`, read by matching that branch
+against the segments `train.status` returns for the entry's target, `null`
+where the unit is not on the train. It deletes every segment file under
+`train/` and breakage file under `breaks/`, in the ledger directory and in
+`archive/`: that state now lives only in the merge-train tool, which
+`train.status`, `train.report`, `train.events` and `train.watch` expose
+directly, and the dashboard reads it from there instead of from these files.
+A ledger whose `session.json` has `repository: null`, for a project with no
+hosting platform, is for a project this skill no longer covers and is not
+migrated; its directory is left as is. Files in `archive/` stay as they are,
+and history files are written at schema 7. The dashboard reports each file
+outside `archive/` still at schema 6 or earlier.
 
 A session that finds its `session.json` at schema 5 moves to schema 6 at its
 next alignment (architect) or periodic report (engineer). It sets
@@ -189,12 +205,11 @@ One file per task and per unit, named `<issue number>.json`.
 
 | Field | Type | Holds |
 |---|---|---|
-| `schema_version` | number | `6` |
+| `schema_version` | number | `7` |
 | `kind` | string | `task` or `unit` |
 | `name` | string | The task's or unit's name |
 | `issue` | number | Its issue number; the same as the file name |
 | `task` | number or null | For a unit of a task with several units, that task's issue number |
-| `mode` | string | `local` or `hosted` |
 | `landing` | string | `train` or `platform` |
 | `plan` | string or null | The path of the plan file |
 | `plan_status` | string or null | `unwritten`, `drafting`, `outline only`, `written not dispatched` or `dispatched` |
@@ -206,25 +221,25 @@ One file per task and per unit, named `<issue number>.json`.
 | `tip` | string or null | The tip SHA, verbatim from `git rev-parse` |
 | `status` | string | `queued not started`, `implementing`, `in review`, `fixing`, `approved`, `on the train`, `integrated`, `merged` or `cleaned up`. `integrated` holds while the unit's commits are in its integration branch and that branch has not landed on the target branch, including while that branch is in the merge queue. `merged` is only for the target branch: it holds from the push of the target branch until the unit's worktree and branch are gone, `cleaned up` from then on, whether or not its issue is closed yet. A unit cleaned up while `integrated`, as `references/engineer.md` step 8 has it, goes straight to `cleaned up` when its integration branch lands |
 | `status_inferred` | boolean | `true` when the status is known only from messages and has not been reconciled |
-| `depends_on` | list | `{issue, until, items}` for each unit this one waits for, from the start conditions its plan states. `issue` is that unit's issue number; `until` is `merged` (its commits are on the target branch), `integrated` (they are in its integration branch) or `approved` (its dispatcher has said "ready to merge"); `items` names the work items of this unit that wait, or is `null` when the whole unit waits. The architect fills it when it dispatches the unit, and the engineer's entry copies it. A merge order is not a dependency and goes into `lands_after`; the order of boarding the train is not one either, and is recorded only in the segment files |
+| `depends_on` | list | `{issue, until, items}` for each unit this one waits for, from the start conditions its plan states. `issue` is that unit's issue number; `until` is `merged` (its commits are on the target branch), `integrated` (they are in its integration branch) or `approved` (its dispatcher has said "ready to merge"); `items` names the work items of this unit that wait, or is `null` when the whole unit waits. The architect fills it when it dispatches the unit, and the engineer's entry copies it. A merge order is not a dependency and goes into `lands_after`; the order of landing within the merge train is not one either, and is not recorded in the ledger at all (`train.status`, read from the merge-train tool, is the order) |
 | `lands_after` | list | The issue numbers of the units this one must land after: an order of landing that does not hold back the start. "#312 lands before #311" gives #311 `[312]` |
 | `blocked_on` | string or null | Who or what the unit waits on now: `architect`, `engineer`, `user`, `train`, `ci`, `dependency` (a unit in `depends_on` has not reached its `until`), `load` or `conflict` (queued for load or for a conflict that makes rebasing a redo). `null` when nothing blocks it and it is being worked on |
 | `waiting_for` | string or null | One sentence of at most 200 characters naming the concrete thing `blocked_on` and `depends_on` cannot carry: which CI run, which review round, question back, ruling or review Workflow, what the user is to decide, the measured load numbers and computed capacity, the start condition quoted from the plan where it names no unit, or the conflict described. `null` when `depends_on` says it all (`blocked_on` is `dependency`) or nothing blocks it. Rewritten when the wait changes, never appended to; progress notes, evidence, review findings and history go into reports, issues and review files, never here. A unit not started is queued only for a start condition its plan states, a conflict that makes rebasing a redo, or load; never for a merge order or an upstream it can be cut from |
 | `owed_by_me` | list | `{what, done}`: what this session still owes on it, such as an incremental review, a re-review, a post-merge check, or a report still to send, such as a remote CI verdict |
 | `owed_to_me` | list | `{what, done}`: what another session owes this one on it, such as an answer to a question back or a ruling |
 | `returned_items` | list | `{name, state}`: each returned item by its short name; `state` is `fixed`, `being fixed` or `not started` |
-| `queue_entered` | time or null | When the work branch entered the merge queue, or the platform's: set when it enters, kept while it returns to waiting, set again when it enters anew after an ejection or a drop. For a unit of an integration group it is when the integration branch entered, recorded in each unit entry of the group. `null` before it enters, and always in the architect's entries |
-| `segment` | string or null | The train branch of the segment that holds the work branch now, for a unit of an integration group the segment that holds the integration branch; `null` while it waits or is not in the queue. Always `null` in the architect's entries |
+| `queue_entered` | time or null | When the work branch entered the merge queue, or the platform's: in train mode, when `train.submit` accepted it (its `accepted_at`); set again when it enters anew after a cancel or a void. For a unit of an integration group it is when the integration branch entered, recorded in each unit entry of the group. `null` before it enters, and always in the architect's entries |
+| `segment_id` | number or null | In train mode, the `segment_id` `train.submit` returned for the branch that holds the work branch now, for a unit of an integration group the segment that holds the integration branch; `null` while it is not submitted or not in train mode. Always `null` in the architect's entries |
+| `segment_branch` | string or null | In train mode, the branch pushed and submitted as that segment (`train/<target>/<time>`); `null` under the same conditions as `segment_id` |
 | `updated` | time | When the file was last written, set at every write |
 
 ```json
 {
-  "schema_version": 6,
+  "schema_version": 7,
   "kind": "unit",
   "name": "config: fall back to defaults on truncation",
   "issue": 41,
   "task": null,
-  "mode": "hosted",
   "landing": "train",
   "plan": ".workflow/config-truncation/plan.md",
   "plan_status": "dispatched",
@@ -244,17 +259,21 @@ One file per task and per unit, named `<issue number>.json`.
   "owed_to_me": [],
   "returned_items": [],
   "queue_entered": null,
-  "segment": null,
+  "segment_id": null,
+  "segment_branch": null,
   "updated": "2026-11-26T21:15:03+0800"
 }
 ```
 
-`on the train` holds from entering the merge queue until landing, the time
-spent waiting included; `segment` says whether the work branch is in a segment
-or waiting. The units of an integration group keep `integrated` while their
-integration branch is in the queue, with `queue_entered`, `segment` and
-`blocked_on` `train` written in each of their entries as for a unit on the
-train, so that a unit depending on one of them as `integrated` stays met.
+`on the train` holds from `train.submit` accepting the segment (or, in
+platform mode, from the platform's queue accepting it) until landing, the time
+spent blocked by checks, resources or a failure included; `train.status`,
+read live from the merge-train tool, says what is actually happening to the
+segment now. The units of an integration group keep `integrated` while their
+integration branch is in the queue, with `queue_entered`, `segment_id`,
+`segment_branch` and `blocked_on` `train` written in each of their entries as
+for a unit on the train, so that a unit depending on one of them as
+`integrated` stays met.
 
 A unit whose plan says it starts once #240 is in its integration branch, and
 whose end-to-end tests work item waits for #217 to land, is dispatched with:
@@ -285,102 +304,28 @@ entry. The dashboard shows one status per unit on its card, and lists an issue
 whose status the two sessions record differently among the problems; the
 sessions settle it by reconciling.
 
-## Train files
+## The merge train's state
 
-The engineer that runs merge trains also keeps a file for each segment, under
-`train/`, and one for each breakage of a target branch, under `breaks/`. They
-show what the train is doing while it does it, which a train report, written
-when a train ends, cannot; the dashboard draws the train and computes its
-metrics from them. The architect keeps neither.
+In train mode the merge-train tool is the one record of what the train is
+doing: which segments are open, their `blocked_by`, their failure evidence, and
+the history and metrics a landed or voided segment leaves behind. Neither role
+keeps a file for a segment or a target branch's breakage; that would duplicate
+state the tool already serves on request, and could disagree with it. The
+engineer's own entry for a unit keeps only the pointers "Entry files" defines
+(`segment_id`, `segment_branch`, `queue_entered`), enough to ask the tool about
+that unit specifically; everything else about a segment, a breakage or the
+train's metrics is read live, by calling `train.status`, `train.report`,
+`train.events` or `train.watch` (`references/engineer.md`, "Merge train"), and
+is never written into the ledger. The dashboard does the same: for each
+project that has a merge-train tool configured (its `.mcp.json` names one), it
+calls the tool directly for the train it shows, rather than reading files the
+engineer wrote.
 
-### Segment files
-
-`train/<train branch>.json`, the train branch's name with each `/` written as
-`__`, such as `train__main__20261204-013005.json`. A part checked during
-bisection and an urgent change each have a train branch, and so a file, of their
-own. Under the platform's merge queue there is one file for each group the
-platform checks, named after the branch it checks, such as
-`gh-readonly-queue/main/pr-81-<sha>` on GitHub.
-
-| Field | Type | Holds |
-|---|---|---|
-| `schema_version` | number | `6` |
-| `target` | string | The target branch |
-| `train_branch` | string | The train branch, or the branch the platform checks |
-| `kind` | string | `segment`, `bisection part`, `urgent change` or `platform` |
-| `split_from` | string or null | For a bisection part, the train branch of the segment it was split from |
-| `units` | list | `{issue, branch, tip}` for each work branch, in stacking order; `tip` is the work branch's tip as it boarded. An integration branch has one item for each unit of its group, each with the integration branch's name and tip; they stay together as one work branch, and each unit gets its own outcome |
-| `base` | string | The SHA the segment starts from |
-| `head` | string or null | The SHA at its end once its work branches are stacked |
-| `status` | string | `checking`, `passed`, `failed`, `bisecting`, `landed`, `bisected` or `voided`, as below |
-| `runs` | list | `{what, link, started, ended, verdict}` for each run and rerun on it: `what` is `full run`, `skipped` where content that already passed is not run again, or names the job or test rerun; `link` is the run's URL or the path of its local log; `verdict` is `pass` or `fail` as judged by the merge queue's "Failures that do not count", `null` until judged |
-| `failures` | list | `{test, kind, evidence, issue}` for each failing test or job as judged: `kind` is `infrastructure`, `known intermittent`, `new intermittent` or `counts`; `evidence` is the basis for the judgement; `issue` is the intermittent test's issue number, or `null` |
-| `outcomes` | list | `{issue, outcome, why}` for each work branch once it leaves the segment: `outcome` is `landed`, `ejected`, `dropped` or `returned to waiting`. A bisected segment gives each of its work branches' final outcome, those landed through its parts included; the metrics count a landing in the segment or part that landed it, and every other outcome in the segment that was bisected, not in its parts |
-| `built` | time | When the segment was built |
-| `ended` | time or null | When it landed, finished bisecting or was voided |
-| `updated` | time | When the file was last written |
-
-| `status` | Means |
-|---|---|
-| `checking` | Its run, or a rerun, is going on |
-| `passed` | It passed and waits for the segments in front of it |
-| `failed` | Its run failed; its failures are being judged, or it waits for the segments in front of it. Never final: it moves on to `checking` for a rerun, `bisecting`, `bisected` or `voided` |
-| `bisecting` | Its parts are being checked; their own files show how |
-| `landed` | The target branch was fast-forwarded to it and pushed. It has ended |
-| `bisected` | Bisection ended; `outcomes` says where each work branch went. A one-branch segment whose failure is judged its own ends here too, with its branch ejected. It has ended |
-| `voided` | It was given up and its work branches returned to waiting. It has ended |
-
-The write that sets `ended` also sets one of the ended statuses, and the
-reverse: a segment never has `ended` filled in under `checking`, `passed`,
-`failed` or `bisecting`, nor an ended status with `ended` null, and a segment
-in `archive/train/` has ended. The dashboard reports a file that breaks this.
-
-```json
-{
-  "schema_version": 6,
-  "target": "main",
-  "train_branch": "train/main/20261204-013005",
-  "kind": "segment",
-  "split_from": null,
-  "units": [
-    {"issue": 61, "branch": "feature/61-route-table-cache", "tip": "4b1d0e9c2a7f63e815d40c9b7a2e1f0d3c5b6a78"},
-    {"issue": 66, "branch": "fix/66-peer-timeout-retry", "tip": "c0e7a5d3b19f2468ae0b1c3d5e7f9a1b2c3d4e5f"}
-  ],
-  "base": "8da2e6120975e75b0934c9b8b9c9fb6efcbcfb2a",
-  "head": "f3a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7",
-  "status": "landed",
-  "runs": [
-    {"what": "full run", "link": ".workflow/tmp/train-20261204-013005/gate.log", "started": "2026-12-04T09:30:12+0800", "ended": "2026-12-04T09:48:40+0800", "verdict": "pass"}
-  ],
-  "failures": [
-    {"test": "TestPeerReconnect", "kind": "known intermittent", "evidence": "Neither work branch changes the test or the reconnect code", "issue": 52}
-  ],
-  "outcomes": [
-    {"issue": 61, "outcome": "landed", "why": "Segment passed"},
-    {"issue": 66, "outcome": "landed", "why": "Segment passed"}
-  ],
-  "built": "2026-12-04T09:30:05+0800",
-  "ended": "2026-12-04T09:49:31+0800",
-  "updated": "2026-12-04T09:49:31+0800"
-}
-```
-
-### Breakage files
-
-`breaks/<target branch>__<UTC time>.json`, written as a segment file's name
-is, with the time the breakage was found, such as `breaks/main__20261204-021500.json`.
-
-| Field | Type | Holds |
-|---|---|---|
-| `schema_version` | number | `6` |
-| `target` | string | The target branch |
-| `since` | time | When a failure that counts was found on it |
-| `failing` | list | The failing jobs and tests, each a string |
-| `last_passed` | string or null | The last commit of the target branch whose checks passed |
-| `fix` | number or null | The issue of the unit that fixes it, once dispatched |
-| `how` | string or null | `fix forward` or `revert`, once the dispatcher has said |
-| `fixed` | time or null | When the checks on the target branch passed again |
-| `updated` | time | When the file was last written |
+Under the platform's merge queue there is no equivalent tool call: the
+platform's own merge queue view is the record, and neither role keeps a file
+for it either. The dashboard shows a platform-mode unit's queue status from
+its entry alone (`status`, `on the train` included), with no segment chain or
+metrics beside it.
 
 ## When to write
 
@@ -389,7 +334,7 @@ dashboard and the other session never lag behind the work.
 
 1. A change of status is written in the same step that makes it, before any
    message, report or issue update about it: receiving a dispatch, starting a
-   unit, sending it for review, receiving a verdict, boarding the train,
+   unit, sending it for review, receiving a verdict, submitting to the train,
    landing, pushing, cleaning up, closing the issue. A step that changes an
    issue's state writes the matching ledger status in the same step; one is
    never done without the other. A change in what blocks a unit is written the
@@ -399,23 +344,23 @@ dashboard and the other session never lag behind the work.
 3. A thing that waits for the user goes into `for_user` when it arises, and a
    decision the session made on its own, as "Items for the user and decisions"
    defines one, into `decisions` when it is made.
-4. A segment file is written by whoever runs the train, at each change and
-   before reporting it: building the segment, a run or rerun starting and
-   ending, each failure judged, splitting off a part, landing once the push is
-   done, voiding, and each work branch's outcome. The unit's `segment` changes
-   in the same step. Under the platform's merge queue the engineer writes the
-   files from the platform's state, at each periodic report and whenever it
-   learns of a change. A breakage file is written when a failure on the target
-   branch is found to count, and updated when the fix is dispatched, when it
-   lands and when the checks pass again.
+4. In train mode, a unit's `segment_id` and `segment_branch` are written in the
+   same step as `train.submit` returns them, and its `queue_entered` with them
+   the first time. They are read back, never recomputed, the next time the
+   unit's segment is mentioned; what the segment is doing now (`blocked_by`,
+   a failure, a landing) is asked of `train.status` or `train.report` when it
+   is needed, not written into the ledger. Under the platform's merge queue the
+   engineer keeps no equivalent field beyond `status`, read from the
+   platform's queue state at each periodic report and whenever it learns of a
+   change.
 5. At every periodic report and every alignment, the session compares its own
-   open entries, the ones in its ledger directory and not in `archive/`, and
-   the engineer also its open segment and breakage files, with the live state
-   (`git`, the issue's state, CI, the train's branches and runs) and corrects
-   any that lag on the spot. It then writes `session.json`, if only its
-   `updated`, even when nothing else changed: a session that writes nothing for
-   three of its periods while it has open work is shown on the dashboard as
-   possibly stuck, held by a prompt or a hung call.
+   open entries, the ones in its ledger directory and not in `archive/`, with
+   the live state (`git`, the issue's state, CI, and in train mode
+   `train.status` for the entries that have a `segment_id`) and corrects any
+   that lag on the spot. It then writes `session.json`, if only its `updated`,
+   even when nothing else changed: a session that writes nothing for three of
+   its periods while it has open work is shown on the dashboard as possibly
+   stuck, held by a prompt or a hung call.
 
 ## Reconciling
 
@@ -440,23 +385,22 @@ open entry, where only the settling and the remote are left to check.
 | `owed_by_me` | the other session's `owed_to_me`, and the reverse |
 | `returned_items` | the returned items the architect sent and their state |
 
-The train is reconciled at the same alignment, from the files, not a listing:
-read every file in the engineer's `train/` and `breaks/` and compare each
-segment that has not ended against the live state. Its train branch still
-exists (locally or on the remote); its `outcomes` do not yet cover every unit;
-its units' entries name it in `segment`. A segment that fails any of these has
-in fact ended or moved on, and the engineer is told to correct the file. The
-dashboard's list of problems for both ledgers is empty after every alignment;
-any item on it is handled the same way.
+In train mode, a unit's segment is reconciled at the same alignment against
+`train.status`: where its `segment_id` is set, the segment still appears among
+the target's open segments there, or `train.report` shows it landed or voided
+since. One that does not is told to the engineer to correct, from
+`train.status` or `train.report`, not guessed. The merge-train tool itself
+needs no reconciliation; it is the live state, not a record of it.
 
 The remote is reconciled at the same alignment, from `git ls-remote --heads origin`
-and, in hosted mode, `gh pr list --state open`. A work branch, or a branch named
+and `gh pr list --state open`. A work branch, or a branch named
 `probe/<issue number>-…`, belongs to the unit whose issue number its name
 carries, and a pull request to the unit of its head branch. One whose unit is
-`cleaned up` or has no open entry in any ledger, and a train branch whose
-segment has ended, is left over: the engineer is told to clean it up as
-`references/engineer.md`, step 8, says. A branch that maps to no issue and is
-not a long-lived branch is asked about.
+`cleaned up` or has no open entry in any ledger is left over: the engineer is
+told to clean it up as `references/engineer.md`, step 8, says. A branch that
+maps to no issue and is not a long-lived branch is asked about. A
+`train/<target>/<time>` branch is the merge-train tool's own to clean up once
+its segment lands, fails or is cancelled; it is not reconciled here.
 
 - The live state prevails over any ledger: git, the issue's state and CI are
   what happened; the ledgers are records of it.
@@ -496,24 +440,19 @@ each write small however long the project runs.
 
 A session that finds a single `archive/history.json`, the layout before daily
 files, splits it once: each item goes into the file of the day in its own
-`time`, in the same order, each file with `schema_version` 6, and then
+`time`, in the same order, each file with `schema_version` 7, and then
 `history.json` is deleted. The dashboard lists such a file as a problem until
 then.
-
-In the same step the engineer moves each segment file whose segment has ended
-into `archive/train/`, and each breakage file with `fixed` set into
-`archive/breaks/`, unchanged.
 
 An entry is archived only once its `status` is `cleaned up`; an entry archived
 with any other status shows a stale state for good, and the dashboard reports it
 as a format problem. That is one of the two exceptions to what follows: once its issue
 is closed and, for a task, its units are settled, the session that wrote it sets
 its `status` to `cleaned up` and its `updated`, in `archive/`, and changes
-nothing else. The other: where the dashboard reports a field of an archived file,
-whether an entry, a segment file or a breakage file, as having a value that is
-not allowed, such as a run's `verdict` written as `passed`, the session that
-wrote it corrects that value to the one meant, sets `updated`, and changes
-nothing else. A file in `archive/` written at an earlier schema is not such a
+nothing else. The other: where the dashboard reports a field of an archived
+entry as having a value that is not allowed, the session that wrote it
+corrects that value to the one meant, sets `updated`, and changes nothing
+else. A file in `archive/` written at an earlier schema is not such a
 case: it stays at that schema. Otherwise an archived entry is never reconciled again, rewritten or moved back. An issue
 reopened later gets a new entry in the ledger directory. Session start,
 alignment, reconciliation and periodic reports read only the ledger directory
@@ -524,8 +463,13 @@ an open unit's counterpart.
 
 `scripts/ledger_dashboard.py` reads every session's ledger under a project and
 shows them on one page. It also checks each file against the format above and
-lists what does not conform, and computes the merge train's metrics from the
-segment and breakage files.
+lists what does not conform. For a project in train mode, it finds the
+merge-train tool's address from the `mcpServers` entry in the project's
+`.mcp.json` whose `url` ends in `/mcp/train`, and calls that tool's `train.status`
+and `train.report` directly for the train it shows; it keeps no merge-train
+state of its own, so two engineer sessions working the same project are never
+out of step about it. A project with no such entry, or whose tool does not
+answer, is shown with its train marked unavailable, not left out of the page.
 
 ```
 python3 <this skill>/scripts/ledger_dashboard.py <project root>...
@@ -552,8 +496,10 @@ what ended in the last 7 days, so that what it reads and sends does not grow
 with the project's history: archived entries written in that time, together
 with the archived counterparts of open entries, the archived task of an open
 unit and the archived units of any task it shows; history files of those days,
-and of earlier days, newest first, until it has the 10 newest decisions; ended
-segments and fixed breakages of those days. Older files stay in `archive/`,
+and of earlier days, newest first, until it has the 10 newest decisions. The
+same window bounds the `since` it asks `train.report` for, so the merge-train
+history it shows is the last 7 days too, read fresh at each call rather than
+accumulated from files. Older files stay in `archive/`,
 unread; files it reads are checked as below. It lists an
 `archive/history.json` still in the layout before daily files as a problem, and
 a file in `archive/history/` not named after a day. It puts
@@ -587,29 +533,31 @@ indented tree: a unit that waits on no open unit at the top, and under each
 unit those that wait on it, so that each chain shows the unit it is stuck on at
 its top. A unit that waits on several appears under each, marked with the
 others. A unit's card shows only its title until opened, and a task only its name, status and how many of its units are done, opening to the list of its units; what the user opened stays open as the live page rereads the ledgers. Issue and pull request numbers link
-to the repository in hosted mode. The merge train shows, for each target branch, whether it is broken and since
-when, its segments not yet ended in order, each with its work branches, status
-and how long it has been checked, the work branches waiting and for how long,
-and the segments that ended most recently. A segment opens to its runs,
-failures and outcomes. Next to it stand the metrics, for the last 24 hours and
-the last 7 days, counting segments by when they ended:
+to the repository. In train mode, the merge train shows, for each target branch,
+whether it is broken and since when (`train.status`'s `broken`), its segments
+not yet ended in order (`train.status`'s `segments`), each with its `kind`,
+`state`, `blocked_by` and, where `state` is `failed`, its failure evidence, and
+the units landed or voided most recently (`train.report`'s `landed` and
+`voided`). A unit not yet submitted that is `approved` and waiting is shown
+beside them. A segment opens to its failure evidence and, once landed or
+voided, its outcome. Next to it stand the metrics `train.report` returns for
+the last 24 hours and the last 7 days:
 
-- the time from entering the queue to landing, median and 90th percentile, from
-  each landed unit's `queue_entered`;
-- the run time, median of each segment's first full run;
-- the first-pass rate: of the segments, urgent changes and platform groups whose
-  first full run has a verdict, the share that passed;
-- bisections, voided segments, and work branches ejected, dropped and returned
-  to waiting;
-- failing tests and jobs by kind;
-- breakages found, and the median time from `since` to `fixed`.
+- the median time from entering the queue to landing (`rates.median_time_to_land_seconds`);
+- the median check run time (`checks.median_run_seconds`);
+- the first-pass rate (`rates.first_pass`): of the segments landed, the share
+  whose first check run passed, with no retry or accept;
+- voided segments, retries and urgent insertions;
+- the slowest required checks by median duration (`performance.jobs`);
+- breakages found and fixed, and the median time from `since` to `closed_at`.
 
 The counts of work branches and segments landed are in the `--trains` output,
-for the engineer's periodic report, but not on the page. The metrics come only
-from the files, so anyone can check them; no session writes a metric. Format problems are listed last, folded, for
+for the engineer's periodic report, but not on the page. The metrics come
+straight from `train.report`, which no session writes, so they cannot drift
+from what the merge-train tool itself did. Format problems are listed last, folded, for
 the sessions to fix, together with what is left over on the remote as
 "Reconciling" defines it: the remote's branches from `git ls-remote --heads
-origin` and, where any entry is hosted, its open pull requests from `gh pr list`,
+origin` and its open pull requests from `gh pr list`,
 listed at most every 5 minutes on the live page, and a listing that fails is
 listed too. Among the problems are also a file outside `archive/` written at an
 earlier schema; a `waiting_for` or `plan_waits_for` longer than 200 characters,

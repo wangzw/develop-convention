@@ -1,19 +1,18 @@
 ---
 name: develop-convention
 description: >-
-  Development convention for repositories, hosted on GitHub or not hosted at
-  all: how issues are typed,
-  written, moved between states and closed; how work branches are named; how
-  pull requests relate to issues and get merged; and how changes land on a
-  target branch through a merge queue (the platform's own, or the merge-train
-  algorithm bundled here when the repository cannot use the platform's). Use
-  this skill before filing, triaging, updating, accepting, rejecting, reopening
-  or closing an issue; before creating a work branch; before opening, reviewing
+  Development convention for repositories hosted on GitHub: how issues are
+  typed, written, moved between states and closed; how work branches are
+  named; how pull requests relate to issues and get merged; and how changes
+  land on a target branch through a merge queue (the platform's own, or the
+  merge-train tool when the repository cannot use the platform's). Use this
+  skill before filing, triaging, updating, accepting, rejecting, reopening or
+  closing an issue; before creating a work branch; before opening, reviewing
   or merging a pull request; before landing anything on a target branch or
-  running a merge train; and when setting a repository up to follow the
-  convention. Also use it for questions like "who has to act on this issue
-  now", "can this issue be closed", "which close reason and labels apply", or
-  "what happens to the train when a segment fails", even when the user does not
+  submitting work to the merge train; and when setting a repository up to
+  follow the convention. Also use it for questions like "who has to act on
+  this issue now", "can this issue be closed", "which close reason and labels
+  apply", or "why is this segment still blocked", even when the user does not
   name the convention.
 ---
 
@@ -91,17 +90,16 @@ initiator role; acting only as the handler, you cannot give it.
 
 ## Find out which merge queue the repository uses
 
-Before acting on a pull request, a work branch or anything that lands on a
-target branch, find out whether the repository can use the hosting platform's
-merge queue. That decides which parts of the convention apply:
+This convention covers only a repository hosted on GitHub; it does not say how
+a repository with no hosting platform at all lands its changes. Before acting
+on a pull request, a work branch or anything that lands on a target branch,
+find out whether the repository can use the hosting platform's merge queue.
+That decides which parts of the convention apply:
 
 | Mode | When | What applies |
 |---|---|---|
 | `platform` | The repository can use the hosting platform's merge queue | Issues; pull requests, opened per work branch; the platform's queue, following its own algorithm and way of working |
-| `train` | It cannot | Issues and the merge-train algorithm. No pull request is opened per work branch; the initiator reviews by comparing the work branch with the target branch |
-
-A project that is not hosted on any platform is in train mode, and its issues are
-files; see "Without a hosting platform" in `references/issue.md`.
+| `train` | It cannot | Issues; the merge-train tool lands work branches. No pull request is opened per work branch; the initiator reviews by comparing the work branch with the target branch |
 
 ## What to read
 
@@ -110,9 +108,9 @@ Read only the file the task needs.
 | Task | Read |
 |---|---|
 | Anything about an issue: file it, complete its body, take it up, ask for information, reject, withdraw, reopen, close, change its type, relate it to other issues, or decide who has to act next | `references/issue.md` |
-| Request acceptance, or accept | `references/issue.md`, and the file for the repository's mode: `references/pr.md` in platform mode, `references/merge-queue.md` in train mode |
+| Request acceptance, or accept | `references/issue.md`, and in platform mode also `references/pr.md` |
 | Open, review or merge a pull request. Platform mode only | `references/pr.md` |
-| Put a work branch in the queue, run the train, or handle a failed check. Train mode only | `references/merge-queue.md` |
+| Submit a work branch to the merge train, or handle a blocked or failed segment. Train mode only | The merge-train tool's own interface; this convention only says that landing happens this way |
 | Change a work branch that left the queue or failed its checks | `references/issue.md`, "Acceptance and delivery": the issue goes back to In progress and is accepted again |
 | Prepare a repository that does not follow the convention yet. Not needed for day-to-day work | `references/setup.md` |
 

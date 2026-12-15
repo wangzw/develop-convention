@@ -11,9 +11,10 @@ With several roots, everything shown is labelled with the project it belongs to:
 the root's directory name, preceded by as many parent directories as it takes to
 tell roots with the same name apart.
 
-The script only reads the ledgers and lists the remote's branches and open pull
-requests; it changes nothing. The format it checks is the one defined in
-references/ledger.md.
+The script reads the ledgers, lists the remote's branches and open pull requests,
+and, for a project in train mode, calls the merge-train tool's own operations for
+the train it shows; it changes nothing anywhere. The ledger format it checks is
+the one defined in references/ledger.md.
 """
 
 import argparse
@@ -21,13 +22,14 @@ import datetime
 import http.server
 import json
 import pathlib
-import math
 import re
 import socket
-import statistics
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 
 TEMPLATE = pathlib.Path(__file__).resolve().parent.parent / "assets" / "dashboard.html"
 PLACEHOLDER = "/*__LEDGER_DATA__*/null"
@@ -71,7 +73,6 @@ ENTRY_FIELDS = {
     "name": (str,),
     "issue": (int,),
     "task": (int, type(None)),
-    "mode": (str,),
     "landing": (str,),
     "plan": (str, type(None)),
     "plan_status": (str, type(None)),
@@ -91,9 +92,18 @@ ENTRY_FIELDS = {
     "owed_to_me": (list,),
     "returned_items": (list,),
     "queue_entered": (str, type(None)),
-    "segment": (str, type(None)),
+    "segment_id": (int, type(None)),
+    "segment_branch": (str, type(None)),
     "updated": (str,),
 }
+
+# Entries written at schema 6 or earlier carry `mode` and a bare `segment` (a train branch
+# name) instead of `segment_id` and `segment_branch`; references/ledger.md, "Moving from
+# earlier schemas", describes the move to schema 7.
+LEGACY_ENTRY_FIELDS = dict(
+    {name: types for name, types in ENTRY_FIELDS.items() if name not in ("segment_id", "segment_branch")},
+    mode=(str,), segment=(str, type(None)),
+)
 
 # Entries written before schema 5 have no queue fields, and those before schema 6 no dependency fields.
 QUEUE_FIELDS = ("queue_entered", "segment")
@@ -104,50 +114,9 @@ ENTRY_ITEM_ALLOWED = {"depends_on": {"until": {"merged", "integrated", "approved
 # waiting_for and plan_waits_for name what a unit waits on in one sentence, not its history.
 WAIT_TEXT_LIMIT = 200
 
-SEGMENT_FIELDS = {
-    "schema_version": (int,),
-    "target": (str,),
-    "train_branch": (str,),
-    "kind": (str,),
-    "split_from": (str, type(None)),
-    "units": (list,),
-    "base": (str,),
-    "head": (str, type(None)),
-    "status": (str,),
-    "runs": (list,),
-    "failures": (list,),
-    "outcomes": (list,),
-    "built": (str,),
-    "ended": (str, type(None)),
-    "updated": (str,),
-}
-
-SEGMENT_ITEMS = {
-    "units": ("issue", "branch", "tip"),
-    "runs": ("what", "link", "started", "ended", "verdict"),
-    "failures": ("test", "kind", "evidence", "issue"),
-    "outcomes": ("issue", "outcome", "why"),
-}
-
-FAILURE_KINDS = ("infrastructure", "known intermittent", "new intermittent", "counts")
-OUTCOMES = ("landed", "ejected", "dropped", "returned to waiting")
-ENDED = {"landed", "bisected", "voided"}
-
-BREAK_FIELDS = {
-    "schema_version": (int,),
-    "target": (str,),
-    "since": (str,),
-    "failing": (list,),
-    "last_passed": (str, type(None)),
-    "fix": (int, type(None)),
-    "how": (str, type(None)),
-    "fixed": (str, type(None)),
-    "updated": (str,),
-}
-
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 # Files in archive/ are never rewritten, so those written under earlier schemas stay valid there.
-ARCHIVE_SCHEMA_VERSIONS = {3, 4, 5, SCHEMA_VERSION}
+ARCHIVE_SCHEMA_VERSIONS = {3, 4, 5, 6, SCHEMA_VERSION}
 
 # The statuses in the order a unit moves through them; a dependency has reached its `until`
 # once the unit it names has reached that status or one after it.
@@ -161,31 +130,13 @@ ALLOWED = {
     "role": {"architect", "engineer"},
     "interaction": {"interactive", "unattended"},
     "kind": {"task", "unit"},
-    "mode": {"local", "hosted"},
     "landing": {"train", "platform"},
     "plan_status": {"unwritten", "drafting", "outline only", "written not dispatched", "dispatched"},
     "status": set(STATUSES),
     "blocked_on": {"architect", "engineer", "user", "train", "ci", "dependency", "load", "conflict"},
 }
 
-SEGMENT_ALLOWED = {
-    "schema_version": {SCHEMA_VERSION},
-    "kind": {"segment", "bisection part", "urgent change", "platform"},
-    "status": {"checking", "passed", "failed", "bisecting"} | ENDED,
-}
-
-SEGMENT_ITEM_ALLOWED = {
-    "runs": {"verdict": {"pass", "fail", None}},
-    "failures": {"kind": set(FAILURE_KINDS)},
-    "outcomes": {"outcome": set(OUTCOMES)},
-}
-
-BREAK_ALLOWED = {
-    "schema_version": {SCHEMA_VERSION},
-    "how": {"fix forward", "revert"},
-}
-
-# Windows the train metrics are computed over.
+# Windows the train metrics are computed over, and asked of `train.report`'s `since`.
 WINDOWS = {"24h": datetime.timedelta(days=1), "7d": datetime.timedelta(days=7)}
 RECENT_SEGMENTS = 10
 # The page shows what is open and what ended within the longest of them; archive/ holds the rest.
@@ -209,15 +160,23 @@ REMOTE_TIMEOUT = 60
 UNIT_BRANCH = re.compile(r"^[a-z]+/(\d+)-")
 TRAIN_PREFIX = "train/"
 
+# The merge-train tool's MCP registration ends in this path (host module, `.mcp.json`
+# fragment); its HTTP operations sit under this fixed prefix regardless of the MCP path.
+MCP_URL_SUFFIX = "/mcp/train"
+TRAIN_API_PREFIX = "/api/v1/trains"
+TRAIN_HTTP_TIMEOUT = 5
+
 
 def entry_fields(entry):
     """The fields an entry must have: those of the schema it was written under."""
     version = entry.get("schema_version") if isinstance(entry, dict) else None
     if version in (3, 4):
-        return {name: types for name, types in ENTRY_FIELDS.items()
+        return {name: types for name, types in LEGACY_ENTRY_FIELDS.items()
                 if name not in QUEUE_FIELDS + DEPENDENCY_FIELDS}
     if version == 5:
-        return {name: types for name, types in ENTRY_FIELDS.items() if name not in DEPENDENCY_FIELDS}
+        return {name: types for name, types in LEGACY_ENTRY_FIELDS.items() if name not in DEPENDENCY_FIELDS}
+    if version == 6:
+        return LEGACY_ENTRY_FIELDS
     return ENTRY_FIELDS
 
 
@@ -349,67 +308,6 @@ def modified(path):
         return None
 
 
-def since_or_unknown(value, since):
-    """Whether a ledger time is at or after since; a time that cannot be read counts as recent."""
-    moment = parse_time(value)
-    return moment is None or moment >= since
-
-
-def file_stem(name):
-    """The file name a segment or breakage file takes from a branch name."""
-    return name.replace("/", "__")
-
-
-def read_train(directory, label, archived=False, since=None):
-    """Read and check the segment and breakage files under one ledger directory.
-
-    Given since, only segments that ended and breakages fixed at or after it are kept,
-    and a file last modified before it is not read at all.
-    """
-    found = {"segments": [], "breaks": []}
-    problems = []
-    kinds = (("train", SEGMENT_FIELDS, SEGMENT_ALLOWED, SEGMENT_ITEMS, SEGMENT_ITEM_ALLOWED),
-             ("breaks", BREAK_FIELDS, BREAK_ALLOWED, {}, {}))
-    for sub, fields, allowed, items, item_allowed in kinds:
-        folder = directory / sub
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.json")):
-            if since is not None:
-                written = modified(path)
-                if written is None or written < since.timestamp():
-                    continue
-            where = f"{label}/{sub}/{path.name}"
-            data, errors = read_json(path, where)
-            problems += errors
-            if data is None:
-                continue
-            problems += check(data, fields, where, archived, allowed=allowed, items=items,
-                              item_allowed=item_allowed)
-            if not isinstance(data, dict):
-                continue
-            if sub == "train":
-                if isinstance(data.get("train_branch"), str) and file_stem(data["train_branch"]) != path.stem:
-                    problems.append(f"{where}: `train_branch` differs from the file name")
-                status = data.get("status")
-                if status in SEGMENT_ALLOWED["status"]:
-                    if status in ENDED and data.get("ended") is None:
-                        problems.append(f"{where}: `status` {status!r} has ended but `ended` is null")
-                    elif status not in ENDED and data.get("ended") is not None:
-                        problems.append(f"{where}: `ended` is set but `status` {status!r} "
-                                        f"is not one of {', '.join(sorted(ENDED))}")
-                    elif status not in ENDED and archived:
-                        problems.append(f"{where}: archived but `status` {status!r} has not ended")
-                if since is None or since_or_unknown(data.get("ended"), since):
-                    found["segments"].append(dict(data, _archived=archived))
-            else:
-                if isinstance(data.get("target"), str) and not path.stem.startswith(file_stem(data["target"]) + "__"):
-                    problems.append(f"{where}: `target` differs from the file name")
-                if since is None or since_or_unknown(data.get("fixed"), since):
-                    found["breaks"].append(dict(data, _archived=archived))
-    return found, problems
-
-
 def read_history(archive, label, since, held):
     """The history the page needs from one archive/: its decisions and any for_user item not done.
 
@@ -473,126 +371,99 @@ def parse_time(value):
         return None
 
 
-def seconds(start, end):
-    """Seconds from one ledger time to another, or None where either is missing."""
-    start, end = parse_time(start), parse_time(end)
-    return (end - start).total_seconds() if start and end and end >= start else None
+def merge_train_base(project):
+    """The merge-train tool's HTTP API base URL for a project, or None if none is registered.
+
+    Found from the `mcpServers` entry in the project's `.mcp.json` whose `url` ends in the
+    merge-train tool's fixed MCP path; the HTTP operations sit under TRAIN_API_PREFIX on the
+    same origin regardless of that path (design-train.md, "外部接口契约").
+    """
+    data, _ = read_json(project / ".mcp.json", "")
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        return None
+    for entry in servers.values():
+        url = entry.get("url") if isinstance(entry, dict) else None
+        if isinstance(url, str) and url.endswith(MCP_URL_SUFFIX):
+            parsed = urllib.parse.urlsplit(url)
+            return f"{parsed.scheme}://{parsed.netloc}{TRAIN_API_PREFIX}"
+    return None
 
 
-def spread(values):
-    """Count, median and 90th percentile (nearest rank) of some durations."""
-    if not values:
-        return {"count": 0, "median": None, "p90": None}
-    ordered = sorted(values)
-    return {"count": len(ordered), "median": statistics.median(ordered),
-            "p90": ordered[math.ceil(0.9 * len(ordered)) - 1]}
+def train_target_path(target):
+    """A target branch name as a path segment: `train.status`'s path uses `~` for `/`."""
+    return target.replace("/", "~")
 
 
-def first_full_run(segment):
-    runs = [r for r in segment.get("runs") or [] if isinstance(r, dict) and r.get("what") == "full run"]
-    return runs[0] if runs else None
+def train_api_get(base, path, params=None):
+    """GET one merge-train HTTP operation; returns (data, error), error None on success."""
+    url = base + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    try:
+        with urllib.request.urlopen(url, timeout=TRAIN_HTTP_TIMEOUT) as response:
+            return json.loads(response.read().decode("utf-8")), None
+    except urllib.error.HTTPError as error:
+        try:
+            detail = json.loads(error.read().decode("utf-8")).get("detail")
+        except (OSError, ValueError, AttributeError):
+            detail = None
+        return None, f"{path}: {error.code} {detail or error.reason}"
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        return None, f"{path}: {error}"
 
 
-def metrics(segments, breaks, queue_entered, now, window):
-    """The train metrics over the window that ends now, for one target branch."""
-    def recent(value):
-        moment = parse_time(value)
-        return moment is not None and now - window <= moment <= now
+def train_targets(project, now):
+    """Each of a project's target branches' open segments and windowed metrics.
 
-    ended = [s for s in segments if s.get("status") in ENDED and recent(s.get("ended"))]
-    landed = [s for s in ended if s.get("status") == "landed"]
-    waits, runs = [], []
-    outcomes = dict.fromkeys(OUTCOMES, 0)
-    failures = dict.fromkeys(FAILURE_KINDS, 0)
-    for segment in ended:
-        for outcome in segment.get("outcomes") or []:
-            kind = outcome.get("outcome") if isinstance(outcome, dict) else None
-            # A landing counts where it happened; every other outcome counts in the segment that was
-            # bisected, which gives each of its work branches' final outcome, and not again in a part.
-            if kind == "landed" and segment.get("status") != "landed":
-                continue
-            if kind != "landed" and segment.get("kind") == "bisection part":
-                continue
-            if kind in outcomes:
-                outcomes[kind] += 1
-            if kind == "landed":
-                wait = seconds(queue_entered.get(outcome.get("issue")), segment.get("ended"))
-                if wait is not None:
-                    waits.append(wait)
-        for failure in segment.get("failures") or []:
-            if isinstance(failure, dict) and failure.get("kind") in failures:
-                failures[failure["kind"]] += 1
-        run = first_full_run(segment)
-        if run:
-            duration = seconds(run.get("started"), run.get("ended"))
-            if duration is not None:
-                runs.append(duration)
-    judged = [first_full_run(s) for s in ended if s.get("kind") != "bisection part"]
-    judged = [r for r in judged if r and r.get("verdict") in ("pass", "fail")]
-    fixes = [seconds(b.get("since"), b.get("fixed")) for b in breaks if recent(b.get("fixed"))]
-    fixes = [f for f in fixes if f is not None]
-    return {
-        "units_landed": outcomes["landed"],
-        "segments_landed": len(landed),
-        "queue_to_land": spread(waits),
-        "run_time": {"count": len(runs), "median": statistics.median(runs) if runs else None},
-        "first_pass": {"passed": sum(r["verdict"] == "pass" for r in judged), "of": len(judged)},
-        "bisections": sum(s.get("kind") == "segment" and s.get("status") == "bisected" for s in ended),
-        "voided": sum(s.get("status") == "voided" for s in ended),
-        "outcomes": outcomes,
-        "failures": failures,
-        "breaks": {"found": sum(recent(b.get("since")) for b in breaks), "fixed": len(fixes),
-                   "median_to_fix": statistics.median(fixes) if fixes else None},
-    }
+    Returns (targets, error): targets is a dict keyed by target branch name, each holding
+    the `train.status` snapshot and a `train.report` for every window in WINDOWS. error is
+    None when no merge-train tool is registered for this project (targets is then empty)
+    or when every call succeeded, and a message when one was registered but unreachable.
+    """
+    base = merge_train_base(project)
+    if base is None:
+        return {}, None
+    config, error = train_api_get(base, "/config")
+    if error is not None:
+        return {}, error
+    names = [t.get("name") for t in ((config or {}).get("targets") or [])
+             if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    out = {}
+    for name in names:
+        segment = train_target_path(name)
+        status, status_error = train_api_get(base, f"/{segment}/status")
+        reports = {}
+        for window, span in WINDOWS.items():
+            since_param = (now - span).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            report, report_error = train_api_get(base, f"/{segment}/report", {"since": since_param})
+            reports[window] = report if report_error is None else {"error": report_error}
+        out[name] = {"status": status, "error": status_error, "reports": reports}
+    return out, None
 
 
-def trains(sessions, now):
-    """For each target branch: its open segments, latest ended ones, breakage and metrics."""
-    segments, breaks, queue_entered, waiting = {}, {}, {}, []
+def trains(sessions):
+    """Units in train mode that are approved but not yet submitted to the merge-train tool."""
+    waiting = []
     for s in sessions:
         info = s["session"] or {}
-        if info.get("role") != "engineer":
-            continue
-        for segment in s["segments"]:
-            if isinstance(segment.get("target"), str):
-                segments.setdefault(segment["target"], []).append(dict(segment, _session=info.get("session")))
-        for breakage in s["breaks"]:
-            if isinstance(breakage.get("target"), str):
-                breaks.setdefault(breakage["target"], []).append(breakage)
-        for entry in s["entries"] + s["archived"]:
-            if entry.get("queue_entered"):
-                queue_entered[entry.get("issue")] = entry["queue_entered"]
-        # The units of an integration group in the queue keep `integrated`; each records the queue fields.
         for entry in s["entries"]:
-            if entry.get("status") in ("on the train", "integrated") and entry.get("queue_entered") \
-                    and not entry.get("segment"):
+            if entry.get("landing") == "train" and entry.get("status") in ("on the train", "integrated") \
+                    and entry.get("queue_entered") and not entry.get("segment_id"):
                 waiting.append({"issue": entry.get("issue"), "name": entry.get("name"), "branch": entry.get("branch"),
                                 "queue_entered": entry["queue_entered"], "session": info.get("session")})
     waiting.sort(key=lambda w: str(w["queue_entered"]))
-    out = {}
-    for target in sorted(set(segments) | set(breaks)):
-        mine = segments.get(target, [])
-        theirs = breaks.get(target, [])
-        open_breaks = sorted((b for b in theirs if not b.get("fixed")), key=lambda b: str(b.get("since")))
-        out[target] = {
-            "broken": open_breaks[0] if open_breaks else None,
-            "open": sorted((x for x in mine if x.get("status") not in ENDED), key=lambda x: str(x.get("built"))),
-            "recent": sorted((x for x in mine if x.get("status") in ENDED),
-                             key=lambda x: str(x.get("ended")), reverse=True)[:RECENT_SEGMENTS],
-            "metrics": {name: metrics(mine, theirs, queue_entered, now, span) for name, span in WINDOWS.items()},
-        }
-    return {"targets": out, "waiting": waiting}
+    return {"waiting": waiting}
 
 
-def activity(session, entries, segments, breaks, now):
+def activity(session, entries, now):
     """How long a session has written nothing, and whether that looks like a stuck session.
 
     A session writes at least at each periodic report (the engineer) or alignment (the
     architect), so silence past STALE_AFTER while it has open work means it is likely held
     by a prompt or a hung call. Past INACTIVE_AFTER the session is taken to be gone.
     """
-    files = [session or {}] + list(entries) + [s for s in segments if not s.get("_archived")] + \
-        [b for b in breaks if not b.get("_archived")]
+    files = [session or {}] + list(entries)
     times = [(parse_time(f.get("updated")), f.get("updated")) for f in files if isinstance(f, dict)]
     times = [t for t in times if t[0] is not None and t[0] <= now + CLOCK_SKEW]
     if not times:
@@ -600,19 +471,16 @@ def activity(session, entries, segments, breaks, now):
     latest, written = max(times, key=lambda t: t[0])
     quiet = max(0.0, (now - latest).total_seconds())
     limit = STALE_AFTER.get((session or {}).get("role") or "")
-    open_work = any(e.get("status") not in ("merged", "cleaned up") for e in entries) or \
-        any(s.get("status") not in ENDED for s in segments if not s.get("_archived"))
+    open_work = any(e.get("status") not in ("merged", "cleaned up") for e in entries)
     inactive = quiet > INACTIVE_AFTER.total_seconds()
     stale = bool(limit) and open_work and not inactive and quiet > limit.total_seconds()
     return {"last_write": written, "quiet_for": quiet, "limit": limit.total_seconds() if limit else None,
             "stale": stale, "inactive": inactive}
 
 
-def future_times(label, session, entries, segments, breaks, now):
+def future_times(label, session, entries, now):
     """Report each open file whose `updated` lies ahead of the reading by more than CLOCK_SKEW."""
     files = [("session.json", session)] + [(f"{e.get('issue')}.json", e) for e in entries]
-    files += [(f"train/{file_stem(str(s.get('train_branch')))}.json", s) for s in segments if not s.get("_archived")]
-    files += [(f"breaks/ file for {b.get('target')} since {b.get('since')}", b) for b in breaks if not b.get("_archived")]
     problems = []
     for name, data in files:
         if not isinstance(data, dict):
@@ -625,8 +493,8 @@ def future_times(label, session, entries, segments, breaks, now):
     return problems
 
 
-def remote_state(project, hosted):
-    """The remote's branches and, in hosted mode, its open pull requests; None without an origin."""
+def remote_state(project):
+    """The remote's branches and open pull requests; None where it has no origin."""
     def run(command):
         try:
             done = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=REMOTE_TIMEOUT)
@@ -646,17 +514,16 @@ def remote_state(project, hosted):
     else:
         state["branches"] = sorted(line.split("refs/heads/", 1)[1] for line in output.splitlines()
                                    if "refs/heads/" in line)
-    if hosted:
-        output, error = run(["gh", "pr", "list", "--state", "open", "--limit", "1000",
-                             "--json", "number,headRefName"])
-        if error is not None:
-            state["errors"].append(error)
-        else:
-            try:
-                state["pull_requests"] = [{"number": item["number"], "head": item["headRefName"]}
-                                          for item in json.loads(output)]
-            except (ValueError, KeyError, TypeError) as error:
-                state["errors"].append(f"gh pr list gave unreadable output: {error}")
+    output, error = run(["gh", "pr", "list", "--state", "open", "--limit", "1000",
+                         "--json", "number,headRefName"])
+    if error is not None:
+        state["errors"].append(error)
+    else:
+        try:
+            state["pull_requests"] = [{"number": item["number"], "head": item["headRefName"]}
+                                      for item in json.loads(output)]
+        except (ValueError, KeyError, TypeError) as error:
+            state["errors"].append(f"gh pr list gave unreadable output: {error}")
     return state
 
 
@@ -664,18 +531,23 @@ class RemoteCache:
     """remote_state, listed again only when the last listing is older than REMOTE_EVERY."""
 
     def __init__(self, project):
-        self.project, self.lock, self.when, self.hosted, self.state = project, threading.Lock(), None, None, None
+        self.project, self.lock, self.when, self.state = project, threading.Lock(), None, None
 
-    def __call__(self, hosted):
+    def __call__(self):
         with self.lock:
             now = datetime.datetime.now().astimezone()
-            if self.when is None or hosted != self.hosted or now - self.when >= REMOTE_EVERY:
-                self.state, self.when, self.hosted = remote_state(self.project, hosted), now, hosted
+            if self.when is None or now - self.when >= REMOTE_EVERY:
+                self.state, self.when = remote_state(self.project), now
             return self.state
 
 
 def remote_leftovers(sessions, remote):
-    """What on the remote no open entry or running segment accounts for, as ledger.md "Reconciling" says."""
+    """What on the remote no open entry accounts for, as ledger.md "Reconciling" says.
+
+    A `train/<target>/<time>` branch is the merge-train tool's own to clean up and is never
+    reported here; in platform mode the branches the platform's queue checks are not named
+    this way and are matched as any work branch is.
+    """
     if not remote:
         return []
     statuses = {}
@@ -683,12 +555,10 @@ def remote_leftovers(sessions, remote):
         for e in s["entries"]:
             if isinstance(e.get("issue"), int):
                 statuses.setdefault(e["issue"], set()).add(e.get("status"))
-    running = {g.get("train_branch") for s in sessions for g in s["segments"]
-               if not g.get("_archived") and g.get("status") not in ENDED}
 
     def why(branch):
         if branch.startswith(TRAIN_PREFIX):
-            return None if branch in running else "no segment that has not ended holds it"
+            return None
         match = UNIT_BRANCH.match(branch)
         if not match:
             return None
@@ -703,9 +573,7 @@ def remote_leftovers(sessions, remote):
     for branch in remote.get("branches", []):
         reason = why(branch)
         if reason is not None:
-            then = "delete the branch" if branch.startswith(TRAIN_PREFIX) else \
-                "delete the branch once its content is on the target branch"
-            found.append(f"origin/{branch}: {reason}; {then}")
+            found.append(f"origin/{branch}: {reason}; delete the branch once its content is on the target branch")
     for pull in remote.get("pull_requests", []):
         reason = why(pull["head"])
         if reason is not None:
@@ -714,7 +582,7 @@ def remote_leftovers(sessions, remote):
 
 
 def read_session(directory, now, since):
-    """One session's ledger: everything open, the train files and history the window needs, no archived entry."""
+    """One session's ledger: everything open, and the history the window needs, no archived entry."""
     problems = []
     session = None
     session_file = directory / "session.json"
@@ -735,23 +603,16 @@ def read_session(directory, now, since):
             problems.append(f"{directory.name}/session.json: `aligned` lacks {', '.join(missing)}")
     entries, found = read_entries(directory, directory.name)
     problems += found
-    train, found = read_train(directory, directory.name)
-    problems += found
     archive = directory / "archive"
     history = None
     if archive.is_dir():
-        old_train, found = read_train(archive, f"{directory.name}/archive", archived=True, since=since)
-        problems += found
-        train["segments"] += old_train["segments"]
-        train["breaks"] += old_train["breaks"]
         held = session.get("decisions") if isinstance(session, dict) else None
         history, found = read_history(archive, f"{directory.name}/archive", since,
                                       len(held) if isinstance(held, list) else 0)
         problems += found
-    problems += future_times(directory.name, session, entries, train["segments"], train["breaks"], now)
+    problems += future_times(directory.name, session, entries, now)
     return {"dir": directory.name, "session": session, "entries": entries, "archived": [], "history": history,
-            "segments": train["segments"], "breaks": train["breaks"], "problems": problems,
-            "activity": activity(session, entries, train["segments"], train["breaks"], now)}
+            "problems": problems, "activity": activity(session, entries, now)}
 
 
 def read_archived(ledgers, since):
@@ -760,7 +621,7 @@ def read_archived(ledgers, since):
     ledgers pairs each session's directory with what read_session made of it. Needed
     are the entries written at or after since (a file last modified before it is not
     read), and however old: an entry with the issue of an open entry, the task of an
-    open unit, a unit landed by a segment read, and the units of every task open or read.
+    open unit, and the units of every task open or read.
     """
     def issue_of(value):
         return value if isinstance(value, int) and not isinstance(value, bool) else None
@@ -786,14 +647,13 @@ def read_archived(ledgers, since):
                 unread[index][path.name] = path
                 continue
             entry = take(index, path)
-            if entry is not None and since_or_unknown(entry.get("updated"), since):
+            if entry is not None and (parse_time(entry.get("updated")) is None
+                                      or parse_time(entry.get("updated")) >= since):
                 found[index][path.name] = entry
 
     sessions = [session for _, session in ledgers]
     named = {issue_of(e.get("issue")) for s in sessions for e in s["entries"]}
     named |= {issue_of(e.get("task")) for s in sessions for e in s["entries"] if e.get("kind") == "unit"}
-    named |= {issue_of(o.get("issue")) for s in sessions for g in s["segments"] for o in g.get("outcomes") or []
-              if isinstance(o, dict) and o.get("outcome") == "landed"}
     named |= {issue_of(d.get("issue")) for s in sessions for e in s["entries"]
               for d in (e.get("depends_on") if isinstance(e.get("depends_on"), list) else []) if isinstance(d, dict)}
     named |= {issue_of(n) for s in sessions for e in s["entries"]
@@ -915,7 +775,7 @@ def dependencies(sessions):
 
 
 def load(project, now=None, remote=None):
-    """Collect every session's ledger under <project>/.workflow/ledgers/: what is open, and what the window needs."""
+    """Collect every session's ledger under <project>/.workflow/ledgers/, and its merge train."""
     now = now or datetime.datetime.now().astimezone()
     since = now - WINDOW
     root = project / ".workflow" / "ledgers"
@@ -926,16 +786,15 @@ def load(project, now=None, remote=None):
         read_archived(ledgers, since)
         sessions = [session for _, session in ledgers]
         dependencies(sessions)
-    # The archived entries read are only the recent ones; a repository named in session.json is hosted too.
-    hosted = any(e.get("mode") == "hosted" for s in sessions for e in s["entries"] + s["archived"]) or \
-        any(isinstance(s["session"], dict) and isinstance(s["session"].get("repository"), str) for s in sessions)
+    targets, train_error = train_targets(project, now)
     return {
         "project": project.name,
         "generated": now.isoformat(timespec="seconds"),
         "window_days": WINDOW.days,
         "sessions": sessions,
-        "trains": trains(sessions, now),
-        "remote": remote_leftovers(sessions, remote(hosted)) if remote else [],
+        "trains": dict(trains(sessions), targets=targets),
+        "merge_train_error": train_error,
+        "remote": remote_leftovers(sessions, remote()) if remote else [],
     }
 
 
@@ -975,7 +834,8 @@ def load_all(projects, now=None, remotes=None):
         data = load(root, now, remote_of.get(root))
         repository = next((s["session"]["repository"] for s in data["sessions"]
                            if isinstance(s["session"], dict) and isinstance(s["session"].get("repository"), str)), None)
-        merged["projects"].append({"label": label, "repository": repository})
+        merged["projects"].append({"label": label, "repository": repository,
+                                   "merge_train_error": data.get("merge_train_error")})
         merged["sessions"] += [dict(s, project=label) for s in data["sessions"]]
         merged["trains"]["targets"] += [dict(train, project=label, target=target)
                                         for target, train in data["trains"]["targets"].items()]
@@ -1051,8 +911,7 @@ def main():
         serve(projects, args.host, args.port)
         return
 
-    remotes = None if args.trains else [lambda hosted, project=project: remote_state(project, hosted)
-                                         for project in projects]
+    remotes = None if args.trains else [lambda project=project: remote_state(project) for project in projects]
     data = load_all(projects, remotes=remotes)
     if args.trains:
         print(json.dumps(data["trains"], ensure_ascii=False, indent=2))

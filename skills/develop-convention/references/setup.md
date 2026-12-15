@@ -8,8 +8,10 @@ issue forms are changes to the project and land like any other change.
 
 ## 1. Decide the merge queue mode
 
-Find out whether the repository can use the hosting platform's merge queue. If
-it can, the mode is `platform`. If it cannot, the mode is `train`.
+The repository must be hosted on GitHub; this convention does not cover a
+repository with no hosting platform at all. Find out whether it can use the
+hosting platform's merge queue. If it can, the mode is `platform`. If it
+cannot, the mode is `train`.
 
 ## 2. Prepare what every repository needs
 
@@ -30,7 +32,7 @@ Platform mode:
 
 | Prepare | Stands for |
 |---|---|
-| The platform's merge queue, enabled | The scope rule in `merge-queue.md` |
+| The platform's merge queue, enabled | Using it instead of the merge-train tool (`SKILL.md`, "Find out which merge queue the repository uses") |
 | `assets/pull_request_template.md`, copied to `.github/` | The body of a pull request |
 | The repository does not allow merge commits | The linear history of the target branch |
 
@@ -38,6 +40,4 @@ Train mode:
 
 | Prepare | Stands for |
 |---|---|
-| A merge queue that implements the algorithm in `merge-queue.md` | The whole of that file |
-| Automated checks that can run against a train branch | "Checking" and "Check requests" in that file |
-| The resources the checks run on, counted per runner type or per machine, the CPU oversubscription ratio where there is no platform, and the demand of a run, recorded where the merge queue reads them | "Resources" in that file |
+| The merge-train tool, installed and configured for this repository's target branches | Landing through the merge train |
