@@ -16,6 +16,11 @@ skill and the role file, not their contents.
 --continue resumes the directory's latest session whatever its role; when
 several roles work in one directory, use --resume and pick the session.
 
+claude always gets --allow-account-switch (a session started with another
+account can be resumed; claude honors it only with --print) and
+--allow-dangerously-skip-permissions (bypassing permission checks can be chosen
+in the session; it is not on at the start).
+
 CR_SKILL_DIR is the installed develop-workflow skill; when unset,
 develop-workflow under $CLAUDE_SKILLS_DIR, or under ~/.claude/skills.
 CR_CLAUDE names the command or path to start, without arguments; claude when unset.
@@ -68,4 +73,4 @@ fi
 
 skill_dir=$(CDPATH='' cd -- "$skill_dir" && pwd)
 prompt="You are the $role of this project. Your working agreement is the develop-workflow skill at $skill_dir. Read $skill_dir/SKILL.md and $skill_dir/references/$role.md in full at the start of the session, when it resumes, and after context compaction. Read $skill_dir/references/ledger.md before writing the ledger. In your first reply of a new session, settle pre-authorization with the user as SKILL.md, section \"Pre-authorization at session start\", says."
-exec "${CR_CLAUDE:-claude}" --append-system-prompt "$prompt" "$@"
+exec "${CR_CLAUDE:-claude}" --allow-account-switch --allow-dangerously-skip-permissions --append-system-prompt "$prompt" "$@"

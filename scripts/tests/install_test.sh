@@ -106,6 +106,8 @@ test_cr_builds_prompt_and_passes_arguments() {
   [[ $out == *"You are the engineer of this project."* ]] || fail "prompt missing"
   [[ $out == *'settle pre-authorization with the user as SKILL.md, section "Pre-authorization at session start", says.'* ]] || fail "prompt does not ask for pre-authorization"
   [[ $out == *"[-p]"$'\n'"[a b]"* ]] || fail "arguments not passed through"
+  [[ $out == *"[--allow-account-switch]"$'\n'* ]] || fail "--allow-account-switch not passed to claude"
+  [[ $out == *"[--allow-dangerously-skip-permissions]"$'\n'* ]] || fail "--allow-dangerously-skip-permissions not passed to claude"
 }
 
 test_cr_rejects_unknown_role() {
