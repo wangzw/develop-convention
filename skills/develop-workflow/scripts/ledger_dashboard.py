@@ -160,6 +160,10 @@ REMOTE_TIMEOUT = 60
 # A work branch or probe branch, <type>/<issue number>-<short description>, and a train branch.
 UNIT_BRANCH = re.compile(r"^[a-z]+/(\d+)-")
 TRAIN_PREFIX = "train/"
+# The UTC time in the last part of a train branch's name, and how long after it the branch
+# may still be on its way to `train.submit`.
+TRAIN_TIME = re.compile(r"/(\d{8})[T-]?(\d{6})(?!\d)[^/]*$")
+TRAIN_SUBMIT_WITHIN = datetime.timedelta(hours=1)
 
 # The merge-train tool's MCP registration ends in this path (host module, `.mcp.json`
 # fragment); its HTTP operations sit under this fixed prefix regardless of the MCP path.
@@ -422,6 +426,48 @@ def train_api_get(base, path, params=None):
     return data, None
 
 
+def train_target_names(base):
+    """The target branches the merge-train tool holds, as (names, error)."""
+    config, error = train_api_get(base, "/config")
+    if error is not None:
+        return [], error
+    targets = config.get("targets")
+    if not isinstance(targets, list):
+        return [], "/config: the answer has no list of targets"
+    return [t["name"] for t in targets if isinstance(t, dict) and isinstance(t.get("name"), str)], None
+
+
+def segment_branches(answers):
+    """The branches of the open segments in `train.status` answers, (status, error) each; None unless all can be read.
+
+    A 404 counts as read: the target branch is gone, and the tool voided its segments.
+    """
+    branches = set()
+    for status, error in answers:
+        if error is not None and ": 404 " in error:
+            continue
+        segments = status.get("segments") if isinstance(status, dict) else None
+        if not isinstance(segments, list):
+            return None
+        for segment in segments:
+            branch = segment.get("branch") if isinstance(segment, dict) else None
+            if not isinstance(branch, str):
+                return None
+            branches.add(branch)
+    return branches
+
+
+def open_segments(project):
+    """The branches of a project's open segments; None without a merge-train tool or where not all can be read."""
+    base = merge_train_base(project)
+    if base is None:
+        return None
+    names, error = train_target_names(base)
+    if error is not None:
+        return None
+    return segment_branches([train_api_get(base, f"/{train_target_path(name)}/status") for name in names])
+
+
 def train_targets(project, now, expected):
     """Each of a project's target branches' open segments and windowed metrics.
 
@@ -433,11 +479,9 @@ def train_targets(project, now, expected):
     base = merge_train_base(project)
     if base is None:
         return {}, "no merge-train tool in .mcp.json" if expected else None
-    config, error = train_api_get(base, "/config")
+    names, error = train_target_names(base)
     if error is not None:
         return {}, error
-    names = [t.get("name") for t in (config.get("targets") or [])
-             if isinstance(t, dict) and isinstance(t.get("name"), str)]
     out = {}
     for name in names:
         segment = train_target_path(name)
@@ -502,7 +546,11 @@ def future_times(label, session, entries, now):
 
 
 def remote_state(project):
-    """The remote's branches and open pull requests; None where it has no origin."""
+    """The remote's branches and open pull requests; None where it has no origin.
+
+    `segments` holds the branches of the segments open just before the listing, as
+    open_segments gives them.
+    """
     def run(command):
         try:
             done = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=REMOTE_TIMEOUT)
@@ -515,7 +563,7 @@ def remote_state(project):
     _, error = run(["git", "remote", "get-url", "origin"])
     if error is not None:
         return None
-    state = {"branches": [], "pull_requests": [], "errors": []}
+    state = {"branches": [], "pull_requests": [], "segments": open_segments(project), "errors": []}
     output, error = run(["git", "ls-remote", "--heads", "origin"])
     if error is not None:
         state["errors"].append(error)
@@ -549,12 +597,26 @@ class RemoteCache:
             return self.state
 
 
-def remote_leftovers(sessions, remote):
+def train_branch_time(branch):
+    """The time in a train branch's name, or None where it holds none."""
+    match = TRAIN_TIME.search(branch)
+    try:
+        return datetime.datetime.strptime("".join(match.groups()) + "+0000", "%Y%m%d%H%M%S%z") if match else None
+    except ValueError:
+        return None
+
+
+def remote_leftovers(sessions, remote, segments=None, now=None):
     """What on the remote no open entry accounts for, as ledger.md "Reconciling" says.
 
-    A `train/<target>/<time>` branch is the merge-train tool's own to clean up and is never
-    reported here; in platform mode the branches the platform's queue checks are not named
-    this way and are matched as any work branch is.
+    The merge-train tool deletes a `train/<target>/<time>` branch only when its segment
+    lands, so one that no open segment has is left over once TRAIN_SUBMIT_WITHIN has passed
+    since the time in its name. segments holds the branches of the segments open at now.
+    The listing may be older, and a segment that landed since has lost its branch, so the
+    segments open at the listing are spared too. Where either set is None, no train branch
+    is judged. A pull request on one is the tool's check request and never reported. In
+    platform mode the branches the platform's queue checks are not named this way and are
+    matched as any work branch is.
     """
     if not remote:
         return []
@@ -577,8 +639,19 @@ def remote_leftovers(sessions, remote):
             return f"unit #{issue} is cleaned up"
         return None
 
+    listed = remote.get("segments")
+
+    def ended(branch):
+        if segments is None or listed is None or branch in segments or branch in listed:
+            return False
+        built = train_branch_time(branch)
+        return built is None or now - built >= TRAIN_SUBMIT_WITHIN
+
     found = [f"origin: {error}" for error in remote.get("errors", [])]
     for branch in remote.get("branches", []):
+        if branch.startswith(TRAIN_PREFIX) and ended(branch):
+            found.append(f"origin/{branch}: no open segment of the merge train has it; the engineer deletes it as "
+                         "references/engineer.md, \"Periodic report\", says")
         reason = why(branch)
         if reason is not None:
             found.append(f"origin/{branch}: {reason}; delete the branch once its content is on the target branch")
@@ -796,6 +869,8 @@ def load(project, now=None, remote=None):
         dependencies(sessions)
     by_train = any(entry.get("landing") == "train" for s in sessions for entry in s["entries"])
     targets, train_error = train_targets(project, now, by_train)
+    segments = None if train_error else segment_branches(
+        [(train["status"], train["error"]) for train in targets.values()])
     return {
         "project": project.name,
         "generated": now.isoformat(timespec="seconds"),
@@ -803,7 +878,7 @@ def load(project, now=None, remote=None):
         "sessions": sessions,
         "trains": dict(trains(sessions), targets=targets),
         "merge_train_error": train_error,
-        "remote": remote_leftovers(sessions, remote()) if remote else [],
+        "remote": remote_leftovers(sessions, remote(), segments, now) if remote else [],
     }
 
 

@@ -276,7 +276,7 @@ class Remote(unittest.TestCase):
         found = L.remote_leftovers(self.sessions(), self.remote(["main", "release-1.2", "gh-pages"]))
         self.assertEqual(found, [])
 
-    def test_train_branches_are_left_to_the_merge_train_tool(self):
+    def test_train_branches_are_not_judged_without_the_open_segments(self):
         # The second one would read as a work branch of issue #2 but for its prefix.
         branches = ["train/main/20261204-010000", "train/2-stable/20261204-010000"]
         found = L.remote_leftovers(self.sessions(), self.remote(branches, [(150, branches[0]), (151, branches[1])]))
@@ -324,10 +324,10 @@ class Remote(unittest.TestCase):
             self.gh(pathlib.Path(root), """echo '[{"number": 146, "headRefName": "probe/80-fix"}]'""")
             self.assertEqual(L.remote_state(work), {
                 "branches": ["main", "probe/80-fix"], "pull_requests": [{"number": 146, "head": "probe/80-fix"}],
-                "errors": []})
+                "segments": None, "errors": []})
             self.gh(pathlib.Path(root), "echo 'not logged in' >&2; exit 4")
             self.assertEqual(L.remote_state(work), {"branches": ["main", "probe/80-fix"], "pull_requests": [],
-                                                    "errors": ["gh pr list failed: not logged in"]})
+                                                    "segments": None, "errors": ["gh pr list failed: not logged in"]})
             self.assertIsNone(L.remote_state(pathlib.Path(root)))
 
 
@@ -618,6 +618,104 @@ class Trains(TrainCase):
         register(self.root, unused_url())
         result = self.run_trains_option()
         self.assertIn(REFUSED, result.stdout + result.stderr)
+
+
+class TrainLeftovers(TrainCase):
+    """Train branches on the remote that no open segment has; the tool deletes a branch only when its segment lands."""
+
+    ENDED = "train/main/20261204T010000"  # three hours before NOW
+    OPEN = "train/main/20261204T011500"
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.base / "p"
+        self.root.mkdir()
+        self.replies = train_replies(train_status([segment(41, branch=self.OPEN)]))
+
+    def problem(self, branch):
+        return (f"origin/{branch}: no open segment of the merge train has it; the engineer deletes it as "
+                "references/engineer.md, \"Periodic report\", says")
+
+    def left_over(self, *branches, segments: Any = (OPEN,), pull_requests=()):
+        """What load reports for a remote with these branches, listed while segments were open."""
+        listing = {"branches": ["main", *branches], "errors": [], "segments": segments,
+                   "pull_requests": [{"number": n, "head": h} for n, h in pull_requests]}
+        return L.load(self.root, NOW, remote=lambda: listing)["remote"]
+
+    def test_branch_of_no_open_segment_is_left_over(self):
+        self.tool(self.root, self.replies)
+        # The check request of a segment is the tool's to close.
+        self.assertEqual(self.left_over(self.ENDED, self.OPEN, pull_requests=[(150, self.ENDED)]),
+                         [self.problem(self.ENDED)])
+
+    def test_open_segments_of_every_target_are_spared(self):
+        other = "train/integ/release-1/20261204T010000"
+        self.tool(self.root, self.replies | train_replies(
+            train_status([segment(42, branch=other)], target="integ/release-1"), target="integ/release-1") | {
+            "/config": train_config("main", "integ/release-1")})
+        self.assertEqual(self.left_over(self.ENDED, other), [self.problem(self.ENDED)])
+
+    def test_branch_built_within_the_hour_may_still_be_submitted(self):
+        self.tool(self.root, self.replies)
+        for name in ("20261204T030001", "20261204-030001", "20261204T030001Z", "20261204T030001-61"):
+            with self.subTest(name):
+                self.assertEqual(self.left_over(self.ENDED, f"train/main/{name}"), [self.problem(self.ENDED)])
+        self.assertEqual(self.left_over("train/main/20261204T030000"), [self.problem("train/main/20261204T030000")])
+
+    def test_branch_whose_name_holds_no_time_is_judged_by_the_segments_alone(self):
+        self.replies["/main/status"] = train_status([segment(41, branch="train/main/unit-61")])
+        self.tool(self.root, self.replies)
+        for name in ("unit-62", "20269999T010000"):
+            with self.subTest(name):
+                self.assertEqual(self.left_over("train/main/unit-61", f"train/main/{name}"),
+                                 [self.problem(f"train/main/{name}")])
+
+    def test_no_train_branch_is_judged_where_the_segments_cannot_all_be_read(self):
+        tool = self.tool(self.root, self.replies)
+        self.assertEqual(self.left_over(self.ENDED), [self.problem(self.ENDED)])
+        self.assertEqual(self.left_over(self.ENDED, segments=None), [])
+        complete = dict(self.replies)
+        for broken in ({"/config": (503, "database is locked")}, {"/config": {"targets": None}},
+                       {"/main/status": (503, "database is locked")}, {"/main/status": {"target": "main"}},
+                       {"/main/status": train_status([segment(41, branch=None)])},
+                       {"/config": train_config("main", "held"), "/held/status": (503, "database is locked")}):
+            with self.subTest(broken):
+                self.replies.clear()
+                self.replies.update(complete | broken)
+                self.assertEqual(self.left_over(self.ENDED, "probe/80-x"), [
+                    "origin/probe/80-x: no open entry has issue #80; "
+                    "delete the branch once its content is on the target branch"])
+        self.assertIn("/held/status", tool.asked)
+
+    def test_target_that_is_gone_holds_no_open_segment(self):
+        # The tool voids a target's segments when its branch is deleted, and keeps the target in its configuration.
+        gone = "train/integ/release-1/20261204T010000"
+        self.tool(self.root, self.replies | {"/config": train_config("main", "integ/release-1"),
+                                             "/integ~release-1/status": (404, "target is not registered or is invalid")})
+        self.assertEqual(L.open_segments(self.root), {self.OPEN})
+        self.assertEqual(self.left_over(self.ENDED, self.OPEN, gone), [self.problem(self.ENDED), self.problem(gone)])
+
+    def test_segment_that_ends_after_the_listing_is_judged_at_the_next_one(self):
+        # A landed segment's branch is gone from the remote but not yet from the listing the page keeps.
+        self.tool(self.root, self.replies)
+        branches = ["main", self.ENDED, self.OPEN]
+
+        def run(command, **_):
+            listed = "".join(f"{'a' * 40}\trefs/heads/{branch}\n" for branch in branches)
+            return subprocess.CompletedProcess(
+                command, 0, {"remote": "origin\n", "ls-remote": listed, "pr": "[]"}[command[1]], "")
+
+        cache = L.RemoteCache(self.root)
+        with mock.patch.object(subprocess, "run", run):
+            self.assertEqual(L.load(self.root, NOW, cache)["remote"], [self.problem(self.ENDED)])
+            self.replies["/main/status"] = train_status()
+            self.assertEqual(L.load(self.root, NOW, cache)["remote"], [self.problem(self.ENDED)])
+            cache.when -= L.REMOTE_EVERY
+            self.assertEqual(L.load(self.root, NOW, cache)["remote"],
+                             [self.problem(self.ENDED), self.problem(self.OPEN)])
+
+    def test_project_without_the_tool_has_its_train_branches_ignored(self):
+        self.assertEqual(self.left_over(self.ENDED, segments=None), [])
 
 
 def make_project(root, issue=116):

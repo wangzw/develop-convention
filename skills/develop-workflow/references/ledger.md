@@ -398,9 +398,14 @@ and `gh pr list --state open`. A work branch, or a branch named
 carries, and a pull request to the unit of its head branch. One whose unit is
 `cleaned up` or has no open entry in any ledger is left over: the engineer is
 told to clean it up as `references/engineer.md`, step 8, says. A branch that
-maps to no issue and is not a long-lived branch is asked about. A
-`train/<target>/<time>` branch is the merge-train tool's own to clean up once
-its segment lands, fails or is cancelled; it is not reconciled here.
+maps to no issue and is not a long-lived branch is asked about. In train mode,
+the merge-train tool deletes a `train/<target>/<time>` branch only when its
+segment lands, so one that no open segment in `train.status` has is left over
+too, unless its time is less than 1 hour past, when it may not be submitted
+yet. The architect lists it and tells the engineer, which deletes it as
+`references/engineer.md`, "Periodic report", says. Where `train.status` cannot
+be read, none of them is judged; `not-found` means that the target branch is
+gone and no segment of it is open.
 
 - The live state prevails over any ledger: git, the issue's state and CI are
   what happened; the ledgers are records of it.

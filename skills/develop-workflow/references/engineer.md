@@ -102,11 +102,12 @@ merge-train tool's own documentation). Those stay yours.
   from `next_base`: stack the approved unit's commits on it exactly as the
   commits of an integration branch are stacked (keep each work branch's commits
   as they are, with `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash`), push it
-  as `train/<target branch>/<UTC date and time>`, and call `train.submit` with
-  that `branch`, its `head`, `base` set to `next_base`, and `tag` set to the
-  unit's issue number (an integration group's units share one `tag` naming the
-  group). On success, write the returned `segment_id` into the unit's entry
-  (every unit of a group gets the same one) together with `segment_branch`,
+  as `train/<target branch>/<UTC time>`, the time written as
+  `20261217T073822`, and call `train.submit` with that `branch`, its `head`,
+  `base` set to `next_base`, and `tag` set to the unit's issue number (an
+  integration group's units share one `tag` naming the group). On success,
+  write the returned `segment_id` into the unit's entry (every unit of a group
+  gets the same one) together with `segment_branch`,
   `queue_entered`, the status `on the train` and `blocked_on` `train`. Do this
   for one unit, or one integration group, per segment; the tool does not batch
   separately approved units together, and neither do you; waiting for one to
@@ -130,7 +131,13 @@ merge-train tool's own documentation). Those stay yours.
   "Broken target branch"): in both cases the unit stays `approved`, not yet
   submitted, and you retry once `train.events` reports a segment landing,
   failing into a cancel, or being cancelled, or at the next periodic report,
-  whichever comes first.
+  whichever comes first. Whatever the reason, the tool never registered a
+  refused submission, so nothing else deletes its segment branch: delete it
+  from the remote at once, and build a new one when you retry. The one
+  exception is a 409 with `branch_in_flight`: an open segment has that branch,
+  and deleting it would void the segment. Where `train.submit` gave no answer,
+  look for the branch among `train.status`'s `segments` first: there, it was
+  accepted.
 - **Poll `train.events` in the background.** For each target branch you have
   work on, a background agent ("Workflow", step 7) calls `train.events` over
   and over, each time with `wait` 30, the longest one call waits, and `since`
@@ -173,11 +180,12 @@ merge-train tool's own documentation). Those stay yours.
   shows a segment `landed`, the target branch already carries it; you do not
   push the target branch yourself, and nowhere in train mode do you. Clean up
   on the spot: remove the worktrees and branches of its work branches (the
-  tool deletes the segment branch itself once a segment lands, but not when
-  it is cancelled or superseded, so clean that one up yourself in the other
-  cases); close each landed unit's issue as Completed; send each dispatcher
-  the report relevant to its units, drawn from `train.report`: the list (task
-  and unit names, issue numbers, dispatcher, branch, tip SHA at approval),
+  tool deletes the segment branch itself, but only when its segment lands; the
+  branch of a segment cancelled or voided, for whatever reason, is yours to
+  delete from the remote as soon as you learn of it); close each landed unit's
+  issue as Completed; send each dispatcher the report relevant to its units,
+  drawn from `train.report`: the list (task and unit names, issue numbers,
+  dispatcher, branch, tip SHA at approval),
   base, head, the check evidence, units cancelled and why, merge SHA range,
   cleanup output.
 - **Nothing else holds a ready unit back**, whoever asks for it: an order of
@@ -271,7 +279,7 @@ merge-train tool's own documentation). Those stay yours.
 - A session that serves several repositories (SKILL.md, "A session that serves several repositories") does everything in this section in each of them at every report, including one with no open entry: the target branch's checks, the comparison of open entries with the live state, the settling and archiving, the train and the leftovers below, and `--trains` is given every repository's root. The report gives each repository a line of its own, "no open work, nothing left over" included, so a repository missing from the report shows it was skipped.
 - Before printing, check for leftovers:
   - `git worktree list` and `git branch --merged <target branch>`: clean up merged ones on the spot per step 8; map unmerged ones to units; list those that do not map in the report, with their origin and a suggested disposition.
-  - `git ls-remote --heads origin` and `gh pr list --state open`: map each work branch, `probe/` branch and pull request to a unit by the issue number in the branch name. Those whose unit is cleaned up or has no open entry are cleaned up on the spot per step 8. A `train/<target>/<time>` branch is the merge-train tool's: in train mode it is not reconciled here, only the engineer's own work and probe branches are; in platform mode a branch the platform's queue checked and has ended is deleted. Those that map to no issue and are not a long-lived branch go into the report, with their origin and a suggested disposition.
+  - `git ls-remote --heads origin` and `gh pr list --state open`: map each work branch, `probe/` branch and pull request to a unit by the issue number in the branch name. Those whose unit is cleaned up or has no open entry are cleaned up on the spot per step 8. In train mode, compare each `train/<target>/<time>` branch with the `segments` of its target branch's `train.status`: one that no open segment has is left over, since the tool deletes a segment branch only when its segment lands, unless its time is less than 1 hour past, when it may not be submitted yet. Delete a leftover one on the spot, `+` lines in `git cherry` or not, because it only copies work branches; but where a work branch it was built from is gone and that branch's content is not on the target branch, keep it and list it in the report. Where `train.status` cannot be read, judge none of them; `not-found` is an answer, though: the target branch is gone and no segment of it is open. In platform mode a branch the platform's queue checked and has ended is deleted. Those that map to no issue and are not a long-lived branch go into the report, with their origin and a suggested disposition.
   - Map subagents still running in ListAgents to units or scattered fixes; for those that do not map, or that have already handed back, or that have had no new output for more than one report cycle, look at the end of their output, and TaskStop those that are idle-waiting or whose unit is complete or void.
   - Map the processes from `ps -o pid,etime,args --ppid <PID of this session's claude process>` to running agents, Workflows or your background commands; for those that do not map (wait loops, watchers, tests and builds whose agent has ended), find the background task that runs them, among your own or in the transcript of the agent that started it (each "running in background with ID <id>"), and TaskStop it by ID. ListAgents and your task list do not show tasks an agent started, but TaskStop stops them by ID, and an ID that has ended answers "No task found". Stopping the agent, or its showing as completed, does not stop them.
   - These two checks of agents and processes look only at the lists and the ends of outputs, are done in the main session, and get no agent dispatched for them.
