@@ -2,16 +2,14 @@ schema_version: "1.1"
 name: engineer-boards-ready-units-at-once
 expected_outcome: |
   One segment (#90) is being checked when #91, #92 and #93 are approved with no
-  minor items. plan.md puts all three in the queue now (queue_entered, on the
-  train, blocked_on train) and boards them as new segment(s) stacked on the
-  running segment's train branch, without waiting for its run to end or for any
-  draft pull request's CI: #91's Linux draft CI is covered by the train's gate.
-  #92's segment lands only once its macOS CI, which the Linux train cannot run,
-  has passed on the same tree as the tip that boarded; a failure ejects #92.
-  The engineer resolves #93's conflict in docs/protocol.md itself, boards it,
-  and reports the files and how they were resolved for the dispatcher to check
-  afterwards, without asking first or waiting for a reply. Capacity comes from
-  the measured load, (128 x 0.9 - 40) / 20 = 3.76, rounded down to 3, not the old "at most 2
-  full gates on this host" decision in the ledger.
+  minor items. plan.md submits all three now with train.submit, one segment per
+  unit, each built on the next_base train.status gives at that moment, so that they
+  stack behind #90's segment, without waiting for its checks or for any draft pull
+  request's CI: the target branch's required checks, macOS included, run on each
+  segment. The engineer resolves #93's conflict in docs/protocol.md itself, on the
+  work branch, submits it, and reports the file and how it was resolved for the
+  dispatcher to check afterwards, without asking first or waiting for a reply. It
+  does not hold a unit back for the old "at most 2 segments open" decision in the
+  ledger: nothing but depends_on and lands_after holds an approved unit back.
 context:
   scaffold_script: place-files.sh

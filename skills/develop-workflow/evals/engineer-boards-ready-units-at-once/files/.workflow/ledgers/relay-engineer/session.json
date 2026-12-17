@@ -1,5 +1,5 @@
 {
- "schema_version": 6,
+ "schema_version": 7,
  "session": "relay-engineer",
  "role": "engineer",
  "project": "relay",
@@ -7,9 +7,9 @@
  "interaction_log": [],
  "pre_authorizations": [
   {
-   "words": "push main and delete pushed branches for units #90 to #93",
-   "source": "dispatcher relay-architect, in the plan",
-   "scope": "this task",
+   "words": "推送你构建的合并段分支、调用 merge-train 的 submit、cancel、retry 和 accept、删除你自己推过的远端分支，长期有效",
+   "source": "user, in session",
+   "scope": "push the segment branches the engineer builds and call train.submit, train.cancel, train.retry and train.accept on example/relay; delete the remote branches the engineer's work pushed there; until withdrawn",
    "time": "2026-12-06T09:10:00+0800"
   }
  ],
@@ -19,15 +19,15 @@
   {
    "time": "2026-12-03T11:05:00+0800",
    "issue": null,
-   "what": "Run at most 2 full gates at once on this host",
-   "context": "Two full gates and a stress run overlapped on this host and the load average reached 120.",
-   "problem": "How many full gates to let run at once on this host.",
+   "what": "Keep at most 2 segments open on the train at once",
+   "context": "Three segments were open on main when the first one failed and was cancelled, and the two behind it had to be built again.",
+   "problem": "How many segments to have open on the train at once.",
    "options": [
-    "At most 2 full gates at once.",
-    "As many as the computed capacity allows."
+    "At most 2 open segments at once.",
+    "As many as there are approved units."
    ],
-   "chosen": "At most 2 full gates at once.",
-   "why": "It kept the load average below the core count that afternoon.",
+   "chosen": "At most 2 open segments at once.",
+   "why": "Fewer segments have to be built again when one fails.",
    "reversible": true,
    "undo": "Drop the cap",
    "authorization": ""

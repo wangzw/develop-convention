@@ -1,12 +1,15 @@
 schema_version: "1.1"
 name: engineer-stops-on-broken-target-branch
 expected_outcome: |
-  At a periodic report the engineer finds the target branch's CI failing:
+  At a periodic report the engineer finds main broken in train.status:
   TestInvoiceTotals fails with an assertion mismatch after #311 (invoice
-  rounding) landed, while a train segment is being checked and two approved
-  work branches wait. plan.md judges the failure as one that counts (not
-  infrastructure, not an intermittent test), stops forming new segments and
-  keeps the waiting branches waiting, lets the running segment finish without
-  bisecting it if it fails, tells the architect at once with the failing test
-  and output, the last passing commit, the commits since and the suspect, and
-  does not fix or revert the target branch on its own.
+  rounding) landed, while #312's segment is being checked and two approved work
+  branches are not submitted yet. plan.md judges the failure as real (not
+  infrastructure, not an intermittent test), keeps #313 and #314 approved and
+  unsubmitted, since ordinary submissions are refused while main is broken, and
+  does not pass them off as urgent; leaves #312's open segment to the tool; tells
+  the architect at once with the failing test and output, the last passing
+  commit, the commits since and the suspect; and does not fix or revert main on
+  its own. Once the dispatcher's fix is approved it goes in with mode=urgent on
+  main's head, which voids #312's segment; #312, #313 and #314 are submitted
+  after the breakage closes.

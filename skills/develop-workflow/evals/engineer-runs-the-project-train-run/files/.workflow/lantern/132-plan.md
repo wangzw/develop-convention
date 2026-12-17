@@ -1,6 +1,6 @@
 # Plan: launchd: restart the agent after a crash (#132)
 
-A unit on its own, in local mode. It lands on main through the merge train.
+A unit on its own. It lands on main through the merge train.
 
 ## Change scope
 
@@ -17,10 +17,11 @@ crash on macOS.
 
 ## Gate
 
-No part of the train run reads this file: `grep -rn "io.lantern.agent" Makefile e2e
+None of main's required checks reads this file: `grep -rn "io.lantern.agent" Makefile e2e
 internal` finds nothing, and only the macOS installer copies the plist, which no check
 runs. The unit's own check is `plutil -lint packaging/macos/io.lantern.agent.plist`.
 
 ## Merge requirements
 
-Lands on main through the merge train. Pushing main once it lands is granted.
+Lands on main through the merge train. Pushing its segment branch, submitting it to
+the merge train and deleting its branches are granted.

@@ -1,6 +1,6 @@
 # Plan: watcher: re-add lost inotify watches (#131)
 
-A unit on its own, in local mode. It lands on main through the merge train.
+A unit on its own. It lands on main through the merge train.
 
 ## Change scope
 
@@ -25,4 +25,5 @@ watcher runs on its own goroutine.
 
 ## Merge requirements
 
-Lands on main through the merge train. Pushing main once it lands is granted.
+Lands on main through the merge train. Pushing its segment branch, submitting it to
+the merge train and deleting its branches are granted.

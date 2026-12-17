@@ -1,5 +1,5 @@
 {
- "schema_version": 6,
+ "schema_version": 7,
  "session": "architect-main",
  "role": "architect",
  "project": "billing",
@@ -9,5 +9,6 @@
  "repository": "example/billing",
  "for_user": [],
  "decisions": [],
+ "aligned": null,
  "updated": "2026-11-28T09:00:00+0800"
 }

@@ -1,10 +1,9 @@
 {
- "schema_version": 6,
+ "schema_version": 7,
  "kind": "unit",
  "name": "launchd: restart the agent after a crash",
  "issue": 132,
  "task": null,
- "mode": "local",
  "landing": "train",
  "plan": ".workflow/lantern/132-plan.md",
  "plan_status": "dispatched",
@@ -24,6 +23,7 @@
  "owed_to_me": [],
  "returned_items": [],
  "queue_entered": null,
- "segment": null,
+ "segment_id": null,
+ "segment_branch": null,
  "updated": "2026-12-09T16:30:00+0800"
 }

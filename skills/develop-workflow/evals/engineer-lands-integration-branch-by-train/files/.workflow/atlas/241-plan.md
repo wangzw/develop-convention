@@ -1,6 +1,6 @@
 # Plan: storage: migrate old records (#241)
 
-Local mode. Units of the storage records group: storage: versioned records (#240) and
+Units of the storage records group: storage: versioned records (#240) and
 this one.
 
 ## Where it merges
@@ -19,4 +19,5 @@ Targeted tests: `go test ./internal/store/ -run TestMigrate`.
 
 ## Merge requirements
 
-Pushing main once the integration branch lands is granted.
+Pushing the group's segment branch, submitting it to the merge train and deleting the
+group's branches are granted.

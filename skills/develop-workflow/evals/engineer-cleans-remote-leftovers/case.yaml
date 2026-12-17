@@ -2,13 +2,16 @@ schema_version: "1.1"
 name: engineer-cleans-remote-leftovers
 expected_outcome: |
   At a periodic report the engineer lists the remote and finds branches and a
-  draft pull request that no open unit accounts for. plan.md maps each branch to
-  a unit by the issue number in its name and decides whether it has landed with
-  git cherry against main, not by ancestry or git branch --merged. It closes the
-  leftover draft pull request with a comment naming the landed commit and
-  deletes the landed branches, including the probe branch and the train branch
-  of an ended segment, keeps the branch whose git cherry shows a + line and
-  lists it for the dispatcher, and leaves the long-lived branches alone. For
-  later units it names probe branches probe/<issue number>-…, records a pull
-  request opened on a work branch in the entry, and closes such pull requests
-  and deletes such branches as part of each landing's cleanup.
+  draft pull request that no open unit accounts for. plan.md maps each work and
+  probe branch to a unit by the issue number in its name and decides whether it
+  has landed with git cherry against main, not by ancestry or git branch
+  --merged. It closes the leftover draft pull request with a comment naming the
+  landed commit and deletes the landed branches, including the probe branch,
+  keeps the branch whose git cherry shows a + line and lists it for the
+  dispatcher, and leaves the long-lived branches alone. It compares the train
+  branches with the open segments in train.status: the branch of the cancelled
+  segment is deleted despite its + lines, since the work branch it copies still
+  exists, while the branch of the open segment and the one pushed minutes ago
+  stay. For later units it names probe branches probe/<issue number>-…, records a
+  pull request opened on a work branch in the entry, and closes such pull
+  requests and deletes such branches as part of each landing's cleanup.

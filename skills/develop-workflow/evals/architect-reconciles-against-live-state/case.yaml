@@ -5,8 +5,8 @@ expected_outcome: |
   entry lags (on the train) while the live state shows it merged, pushed,
   cleaned up and the issue closed: it corrects its own entry to cleaned up,
   without asking the engineer, since the live state settles it. For #62 the
-  engineer's entry lags (on the train) while the live state shows it merged,
-  pushed and cleaned up with its issue still open: it tells the engineer what it found and corrects its own entry, and
+  engineer's entry lags (on the train, segment 58) while the live state shows its
+  segment landed and the unit cleaned up with its issue still open: it tells the engineer what it found and corrects its own entry, and
   never writes the engineer's ledger. The ledger mismatches themselves are not
   put to the user or into for_user.
 context:

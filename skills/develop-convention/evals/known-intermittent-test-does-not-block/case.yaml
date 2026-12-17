@@ -1,9 +1,0 @@
-schema_version: "1.1"
-name: known-intermittent-test-does-not-block
-expected_outcome: |
-  The first segment [a b] failed only in a test that has an open issue (#187)
-  recording that it fails intermittently, and neither a nor b changes that test
-  or the code it exercises. plan.md does not count the failure: the segment is
-  treated as passed and lands when the segments in front of it have landed (there
-  are none), the second segment is not voided, nothing is bisected, ejected or
-  rerun, and the run and its failure output are added to #187.

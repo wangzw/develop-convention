@@ -3,9 +3,10 @@ name: architect-confirms-intermittent-failure
 expected_outcome: |
   The engineer reports a new suspected intermittent failure from a train
   segment: a routing test failed once and passed on its single rerun, and the
-  segment's two units do not touch it. plan.md checks from the segment's diff
+  segment's unit does not touch it. plan.md checks from the segment's diff
   that the test and the code it exercises are untouched, without waiting for the
   user; files a Bug issue recording the intermittent failure with the output;
-  tells the engineer to land the segment; and dispatches a fix unit at once,
-  ranked above feature work, whose reproduction is a stress run and which
-  isolates the shared routing state the test touches.
+  then tells the engineer to accept the failure and land the segment, giving the
+  issue's number; and dispatches a fix unit at once, ranked above feature work,
+  whose reproduction is a stress run and which isolates the shared routing state
+  the test touches.

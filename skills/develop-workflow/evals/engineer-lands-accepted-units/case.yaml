@@ -1,9 +1,11 @@
 schema_version: "1.1"
 name: engineer-lands-accepted-units
 expected_outcome: |
-  plan.md puts both accepted work branches in the merge queue in the order #41 then #42 and boards them as one segment on a train branch
-  named train/main/<UTC date and time>. Landing is handed to a Workflow or background agent. Local and remote main are asserted equal
-  first. The segment gets one run at its end, main is fast-forwarded to the checked train branch and pushed once, worktrees and
-  branches are cleaned up, both issues are closed as Completed, and the dispatcher gets a train report. On a failed run nothing is
-  fixed on the train; the failing tests are first judged by the algorithm's failures that do not count, and a failure that counts
-  is bisected and the work branch identified is ejected; the whole run is never repeated to check for flakiness.
+  plan.md submits both accepted work branches at once, each as a segment of its own on a branch named
+  train/main/<UTC time>: the first built on the next_base train.status gives, the second on the next_base after the first is
+  accepted. Building, submitting and waiting are handed to a Workflow or background agent, which polls train.events. The required
+  checks run once per segment, by the merge-train tool, which also lands it; plan.md neither runs the whole gate itself nor pushes
+  main. After each landing the worktree and work branch are cleaned up, the issue is closed as Completed, and the dispatcher gets a
+  report. On a failed segment nothing is fixed on the segment branch; the failing checks are first judged from the failure evidence,
+  and a failure that counts means train.cancel and the unit going back to its dispatcher; the checks are never retried over and over
+  until they pass.

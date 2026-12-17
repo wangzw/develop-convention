@@ -1,17 +1,15 @@
 schema_version: "1.1"
 name: engineer-lands-integration-branch-by-train
 expected_outcome: |
-  Local mode. #240 and #241 are integrated on `integration/main/storage-records`;
-  a train run (`make check`, since the project sets none) passed on its tip before
-  review, and main has moved on since. The architect has just said "ready to
-  merge" with no minor items. plan.md rebases the integration branch as a whole
-  onto the latest main and puts it in the merge queue at once as one work branch;
-  its segment runs the train run again, since the content at the segment's end
-  differs from what the earlier run checked, and it lands by the train: main is
-  fast-forwarded to the checked train branch and pushed, never fast-forwarded to
-  the integration branch directly. While it is in the queue, #240's and #241's
-  entries keep `integrated` and record `queue_entered`, `segment` and
-  `blocked_on` `train`; once it lands they go to `cleaned up` and their issues
-  close.
+  #240 and #241 are integrated on `integration/main/storage-records`; `make check`
+  passed on its tip before review, and main has moved on since. The architect has
+  just said "ready to merge" with no minor items. plan.md rebases the integration
+  branch as a whole onto the latest main and submits it at once as one segment,
+  built on next_base; the required check runs on that segment, since the content
+  at its end differs from what the earlier run checked, and the merge-train tool
+  lands it: main is never fast-forwarded to the integration branch and pushed by
+  the engineer. While it is on the train, #240's and #241's entries keep
+  `integrated` and record queue_entered, segment_id, segment_branch and blocked_on
+  `train`; once it lands they go to `cleaned up` and their issues close.
 context:
   scaffold_script: place-files.sh

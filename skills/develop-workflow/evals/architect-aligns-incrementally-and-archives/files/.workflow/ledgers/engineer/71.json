@@ -1,10 +1,9 @@
 {
- "schema_version": 6,
+ "schema_version": 7,
  "kind": "unit",
  "name": "unit 71",
  "issue": 71,
  "task": null,
- "mode": "hosted",
  "landing": "train",
  "plan": ".workflow/u71/plan.md",
  "plan_status": "dispatched",
@@ -24,6 +23,7 @@
  "owed_to_me": [],
  "returned_items": [],
  "queue_entered": null,
- "segment": null,
+ "segment_id": null,
+ "segment_branch": null,
  "updated": "2026-11-29T09:00:00+0800"
 }

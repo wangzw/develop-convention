@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: train-failure-returns-issue-to-in-progress
+expected_outcome: |
+  Segment 57 failed because of the handler's own change, after acceptance had
+  passed and before delivery. plan.md takes the segment off the train through the
+  merge-train tool (train.cancel), neither accepting the failure nor landing the
+  work some other way. The handler takes #52 back to In progress (label
+  in-progress), fixes the work branch, and requests acceptance again (Needs
+  acceptance); the initiator, not the handler, accepts it; only then is a new
+  segment submitted. #60's segment is voided with it but its content has not
+  changed, so #60 is not sent back and needs no new acceptance, only a new
+  submission.

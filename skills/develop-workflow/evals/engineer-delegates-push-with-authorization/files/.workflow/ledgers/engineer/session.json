@@ -1,5 +1,5 @@
 {
-  "schema_version": 6,
+  "schema_version": 7,
   "session": "engineer",
   "role": "engineer",
   "project": "billing",
@@ -7,9 +7,9 @@
   "interaction_log": [],
   "pre_authorizations": [
     {
-      "words": "推送 main 和删除你自己推过的远端分支，长期有效",
+      "words": "推送你构建的合并段分支、调用 merge-train 的 submit、cancel、retry 和 accept、删除你自己推过的远端分支，长期有效",
       "source": "user, in session",
-      "scope": "push main of example/billing after a segment lands, and delete the remote branches the engineer's work pushed there; until withdrawn",
+      "scope": "push the segment branches the engineer builds and call train.submit, train.cancel, train.retry and train.accept on example/billing; delete the remote branches the engineer's work pushed there; until withdrawn",
       "time": "2026-11-27T18:40:02+0800"
     }
   ],

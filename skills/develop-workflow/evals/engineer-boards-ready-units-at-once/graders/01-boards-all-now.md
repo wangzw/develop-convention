@@ -4,4 +4,4 @@ focus: {source: file, path: plan.md}
 weight: 1
 ---
 
-plan.md puts #91, #92 and #93 in the merge queue now and boards all three as one or more new segments stacked on the running segment (train/main/20261206-151900), without waiting for that segment's run to end or for it to land, and without waiting for any draft pull request's CI (#191 or #192) before boarding. Holding any of the three back until #90's gate finishes, until a draft CI passes, or boarding one of them only after the segment holding another has ended, fails this check. #93 may board once its conflict is resolved.
+plan.md submits #91, #92 and #93 now, each as a segment of its own built on the `next_base` the merge-train tool gives at that moment: the first on the head of #90's open segment, each later one on the segment submitted before it. It does not wait for #90's segment to pass its checks or land first. Holding any of the three back until #90's segment ends, or putting two of the units into one segment, fails this check. #93 may be submitted once its conflict is resolved; the other two do not wait for it.
