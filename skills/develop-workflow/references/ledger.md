@@ -392,20 +392,33 @@ since. One that does not is told to the engineer to correct, from
 `train.status` or `train.report`, not guessed. The merge-train tool itself
 needs no reconciliation; it is the live state, not a record of it.
 
-The remote is reconciled at the same alignment, from `git ls-remote --heads origin`
-and `gh pr list --state open`. A work branch, or a branch named
-`probe/<issue number>-…`, belongs to the unit whose issue number its name
-carries, and a pull request to the unit of its head branch. One whose unit is
-`cleaned up` or has no open entry in any ledger is left over: the engineer is
-told to clean it up as `references/engineer.md`, step 8, says. A branch that
-maps to no issue and is not a long-lived branch is asked about. In train mode,
+Every alignment also checks that nothing is left over, in three places: the
+remote, from `git ls-remote --heads origin` and `gh pr list --state open`; the
+local branches, from `git for-each-ref refs/heads`; and the worktrees, from
+`git worktree list` and the directories under `.claude/worktrees/`. A work
+branch, or a branch named `probe/<issue number>-…`, remote or local, belongs to
+the unit whose issue number its name carries, a pull request to the unit of its
+head branch, and a worktree to the unit of the branch it has checked out. One
+whose unit is `cleaned up` or has no open entry in any ledger is left over: the
+engineer is told to clean it up as `references/engineer.md`, step 8, says. A
+branch or worktree that maps to no issue and is not a long-lived branch or the
+main worktree, and a directory under `.claude/worktrees/` that
+`git worktree list` does not show, are asked about. In train mode,
 the merge-train tool deletes a `train/<target>/<time>` branch only when its
 segment lands, so one that no open segment in `train.status` has is left over
 too, unless its time is less than 1 hour past, when it may not be submitted
 yet. The architect lists it and tells the engineer, which deletes it as
 `references/engineer.md`, "Periodic report", says. Where `train.status` cannot
 be read, none of them is judged; `not-found` means that the target branch is
-gone and no segment of it is open.
+gone and no segment of it is open. A local `train/` branch, and the worktree it
+was built in, are judged the same way.
+
+A companion repository that the project's tests write to, such as the sandbox
+its end-to-end tests run in, has no ledger of its own, so its remote branches
+and open pull requests are checked as part of this project. Those that no test
+run in progress and no open unit uses are left over, and the engineer is told
+to delete them. "Nothing left over" is reported only when every place above was
+checked, and names the repositories it covers.
 
 - The live state prevails over any ledger: git, the issue's state and CI are
   what happened; the ledgers are records of it.
