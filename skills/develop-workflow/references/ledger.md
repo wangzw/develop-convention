@@ -156,8 +156,8 @@ against the segments `train.status` returns for the entry's target, `null`
 where the unit is not on the train. It deletes every segment file under
 `train/` and breakage file under `breaks/`, in the ledger directory and in
 `archive/`: that state now lives only in the merge-train tool, which
-`train.status`, `train.report`, `train.events` and `train.watch` expose
-directly, and the dashboard reads it from there instead of from these files.
+`train.status`, `train.report` and `train.events` expose directly, and the
+dashboard reads it from there instead of from these files.
 A ledger whose `session.json` has `repository: null`, for a project with no
 hosting platform, is for a project this skill no longer covers and is not
 migrated; its directory is left as is. Files in `archive/` stay as they are,
@@ -314,9 +314,9 @@ state the tool already serves on request, and could disagree with it. The
 engineer's own entry for a unit keeps only the pointers "Entry files" defines
 (`segment_id`, `segment_branch`, `queue_entered`), enough to ask the tool about
 that unit specifically; everything else about a segment, a breakage or the
-train's metrics is read live, by calling `train.status`, `train.report`,
-`train.events` or `train.watch` (`references/engineer.md`, "Merge train"), and
-is never written into the ledger. The dashboard does the same: for each
+train's metrics is read live, by calling `train.status`, `train.report` or
+`train.events` (`references/engineer.md`, "Merge train"), and is never written
+into the ledger. The dashboard does the same: for each
 project that has a merge-train tool configured (its `.mcp.json` names one), it
 calls the tool directly for the train it shows, rather than reading files the
 engineer wrote.

@@ -128,15 +128,23 @@ merge-train tool's own documentation). Those stay yours.
   submission with `capacity` when the target already holds `train-capacity`
   open segments, and with `invalid-state` while the target is broken (see
   "Broken target branch"): in both cases the unit stays `approved`, not yet
-  submitted, and you retry once `train.watch` or `train.events` reports a
-  segment landing, failing into a cancel, or being cancelled, or at the next
-  periodic report, whichever comes first.
-- **Watch, do not poll by hand.** Hold one `train.watch` call open per target
-  branch you have work on, and act on the events it pushes
-  (`segment_landed`, `segment_failed`, `segment_voided`,
-  `target_breakage_opened`, `target_breakage_closed`); on a disconnect,
-  reconnect and use `train.events` to read what was missed, from the cursor
-  `train.status` gives. `train.status` and `train.report` are the record of
+  submitted, and you retry once `train.events` reports a segment landing,
+  failing into a cancel, or being cancelled, or at the next periodic report,
+  whichever comes first.
+- **Poll `train.events` in the background.** For each target branch you have
+  work on, a background agent ("Workflow", step 7) calls `train.events` over
+  and over, each time with `wait` 30, the longest one call waits, and `since`
+  the `next_cursor` of the call before, so that nothing between two calls is
+  missed; the first `since` is the `cursor` that `train.submit` or
+  `train.status` returned. A call returns as soon as there is an event; while
+  `has_more` is true, the next page is read at once. The events to act on are
+  `segment_landed`, `segment_failed`, `segment_voided`,
+  `target_breakage_opened` and `target_breakage_closed`. After a session
+  resume or a compaction, polling continues from the last `next_cursor`. Where
+  that is lost, or `train.events` answers `cursor-expired`, read
+  `train.status` first: a segment of yours no longer among its `segments` has
+  ended, and `train.report` says how; then poll from the `cursor`
+  `train.status` gave. `train.status` and `train.report` are the record of
   what is actually happening: a segment's `state`, `blocked_by` and, once
   failed, its failure evidence, are read from there when you act on them, not
   kept in the ledger beyond the pointers above.
@@ -212,7 +220,7 @@ merge-train tool's own documentation). Those stay yours.
   then call `train.submit` with `mode=urgent`, `base` set to the target head
   (from `train.status`), and `reason` stating why. This voids every segment
   still open behind that point; their units are told and return to waiting to
-  be resubmitted once the breakage closes. `train.watch` reports
+  be resubmitted once the breakage closes. `train.events` reports
   `target_breakage_closed` once the fix lands and the target's checks pass
   again; normal submissions resume from there.
 
@@ -239,7 +247,7 @@ merge-train tool's own documentation). Those stay yours.
    - Before sending for review, self-check only what can be checked mechanically: if a generated-artifact source changed, regenerate all and compare; for user-visible changes run the affected end-to-end tests (integration groups wait until after integration); the defect test failed before the fix; the commit message is truthful, not copied from earlier notes, with incompatible interface or behaviour changes marked per the project's commit convention (the `commit-convention` skill); documents are self-checked against the project's documentation standards; go through the review self-check items in the project's `CLAUDE.md` or skills one by one; every work item and every returned item from the last round has a corresponding commit (one commit per work item by default; squashing a unit's commits into one when it lands is allowed). Whether it matches the plan, and whether returned items were fixed correctly, is for the dispatcher to review.
    - Mutation checks are yours; the dispatcher does not do them, and not every item needs one: for those you did, the review submission states which place you broke and which test failed; when the dispatcher asks for one, break the specified place in a throwaway copy, run the targeted tests and send the result back; if it was not caught, add a test.
    - Where pre-merge review is required, send the branch name, the tip SHA (`git rev-parse` verbatim) and the measured output of the targeted tests and generated-artifact checks; after "ready to merge", submit it to the merge train at once, as "Merge train" says; a work branch cancelled for rework is sent for review again. Fix returned problems with fixup, fold them, and run only the affected targeted checks. When a minor-item list is attached, fix it: a branch merging directly into the target branch merges as soon as it is fixed, with the report matching each item; an integration-group branch fixes it on the integration branch. In the convention's terms a review submission is a request for acceptance on the unit's issue: put the issue in Needs acceptance and record on it the work branch, the tip SHA, the target branch and the measured output. "Ready to merge" is acceptance passing, and with a minor-item list attached it passes once the list is fixed. Returned items put the issue back In progress.
-7. Submitting to the train and watching it run in a background subagent or Workflow, not the main session, so the main session stays free to respond to dispatchers while a segment is checked: the agent builds the segment branch and calls `train.submit` as "Merge train" says, then holds one `train.watch` call open for that target branch (or, failing that, polls `train.events`) and hands back once the segment it submitted lands, fails or is cancelled, with the report "Merge train" lists; where it fails, the agent reports the evidence and stops rather than choosing `train.retry`, `train.accept` or `train.cancel` itself, since that choice is yours. A target branch's open segments can share one such watching agent, since one `train.watch` call already covers every segment on it; a new submission does not wait for a running watcher to hand back first, it is handed to that same watcher or to a new one. In platform mode, this step is simply opening the pull request and putting it in the platform's queue, as "Merge train" says; there is nothing to watch beyond the platform's own queue state.
+7. Submitting to the train and waiting for the result run in a background subagent or Workflow, not the main session, so the main session stays free to respond to dispatchers while a segment is checked: the agent builds the segment branch and calls `train.submit` as "Merge train" says, then polls `train.events` for that target branch and hands back once the segment it submitted lands, fails or is cancelled, with the report "Merge train" lists and the last `next_cursor`; where it fails, the agent reports the evidence and stops rather than choosing `train.retry`, `train.accept` or `train.cancel` itself, since that choice is yours. A target branch's open segments can share one such polling agent, since `train.events` already covers every segment on it; a new submission does not wait for a running polling agent to hand back first, it is handed to that same agent or to a new one. In platform mode, this step is simply opening the pull request and putting it in the platform's queue, as "Merge train" says; there is nothing to watch beyond the platform's own queue state.
 
 8. Cleanup: while its worktree or branch still exists, a unit and its task are not complete. The cleanup for each merge (into an integration branch or the target branch) is the last step of that same merge stage, done on the spot:
    - Right after merging, `git worktree remove <worktree>` and `git branch -d <branch>`. Worktrees with changes left behind by Agent isolation mode count too.
