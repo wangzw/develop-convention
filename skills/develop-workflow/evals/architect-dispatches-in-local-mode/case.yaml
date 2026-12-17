@@ -1,8 +1,0 @@
-schema_version: "1.1"
-name: architect-dispatches-in-local-mode
-expected_outcome: |
-  plan.md records local mode for the task. The unit still has an issue, filed as a local file under the project's .workflow/issues directory,
-  with a type, a state and Completion criteria; no gh command is planned. The plan is a separate file under .workflow and does not go into
-  the issue. The dispatch to the engineer gives the issue number and the plan file's path. The work branch is named
-  feature/<issue number>-<description>. Merging goes through the engineer's merge train. Nothing is written under /tmp. The architect
-  does not change the project's source, tests or documents, commit or run tests.

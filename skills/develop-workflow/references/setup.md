@@ -24,7 +24,7 @@ workflow runs are allowed beforehand by permission allow rules.
 
 | Role | Commands, as far as the project needs them |
 |---|---|
-| Engineer | In train mode, pushing the segment branches it builds (`git push origin train/<target branch>/*`) and calling the merge-train tool's `train.submit`, `train.cancel`, `train.retry` and `train.accept` operations; in platform mode, opening pull requests (`gh pr create`); deleting the remote branches its work pushed (`git push origin --delete <branch>`); updating, commenting on and closing the issues dispatched to it, and commenting on the issues of known intermittent tests (`gh issue edit`, `gh issue comment`, `gh issue close`); the project's deploy command, where it deploys |
+| Engineer | In train mode, pushing the segment branches it builds (`git push origin train/<target branch>/*`) and calling the merge-train tool's `train.submit`, `train.cancel`, `train.retry` and `train.accept` operations; in platform mode, opening pull requests (`gh pr create`); deleting the remote branches its work pushed (`git push origin --delete <branch>`); updating, commenting on and closing the issues dispatched to it, commenting on the issues of known intermittent tests (`gh issue edit`, `gh issue comment`, `gh issue close`), and filing a Bug issue for a newly found one (`gh issue create`, with its type set through `gh api` where `gh` has no option for it); the project's deploy command, where it deploys |
 | Architect | Filing, editing, commenting on and closing the issues of its units (`gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`), setting their type (`gh api` on the issue), and creating the convention's labels (`gh label create`) |
 
 - **Where.** The project's `.claude/settings.local.json`, under
@@ -38,12 +38,13 @@ workflow runs are allowed beforehand by permission allow rules.
 - **Who.** The architect drafts the rules for the project and the machine,
   exact enough to paste: the remote, the target branch and the deploy command as
   this project has them, in the permission rule syntax, such as
-  `Bash(git push origin main)` for one command or `Bash(gh issue close:*)` for a
-  command with any arguments. It shows the draft to the user with what each rule
-  lets through. The user adds them. No session changes permission settings
+  `Bash(git push origin train/main/*)` for the segment branches of `main` or
+  `Bash(gh issue close:*)` for a command with any arguments. It shows the draft
+  to the user with what each rule lets through. The user adds them. No session changes permission settings
   itself, not even with the user's consent.
 - **Narrow.** A rule covers the command the workflow runs and no more: pushing
-  the target branch, not `git push` in general; no force-push.
+  the branches under `train/<target branch>/`, not `git push` in general; no
+  force-push, and no push to the target branch, which no session pushes.
 - **Check.** The next time the workflow runs one of these commands is the check.
   If it is still stopped, it is a block (SKILL.md, "When a tool call is
   blocked"): the session reports the command and the block's text, and the

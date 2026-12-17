@@ -7,9 +7,9 @@
   "interaction_log": [],
   "pre_authorizations": [
     {
-      "words": "推送你构建的合并段分支、调用 merge-train 的 submit、cancel、retry 和 accept、删除你自己推过的远端分支、在已知间歇性测试的 issue 下评论列车失败，长期有效",
+      "words": "推送你构建的合并段分支、调用 merge-train 的 submit、cancel、retry 和 accept、删除你自己推过的远端分支、为新发现的间歇性测试建 Bug issue、在已知间歇性测试的 issue 下评论列车失败，长期有效",
       "source": "user, in session",
-      "scope": "push the segment branches the engineer builds and call train.submit, train.cancel, train.retry and train.accept on example/billing; delete the remote branches the engineer's work pushed there; comment a train run's failure on the issues of known intermittent tests in example/billing; until withdrawn",
+      "scope": "push the segment branches the engineer builds and call train.submit, train.cancel, train.retry and train.accept on example/billing; delete the remote branches the engineer's work pushed there; file a Bug issue there for a newly found intermittent test; comment a train run's failure on the issues of known intermittent tests in example/billing; until withdrawn",
       "time": "2026-11-27T18:40:02+0800"
     },
     {

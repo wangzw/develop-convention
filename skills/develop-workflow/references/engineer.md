@@ -163,14 +163,18 @@ merge-train tool's own documentation). Those stay yours.
   failure; a failing test with an open issue recording it as flaky, which the
   segment does not touch (by `failure.diff_files`), does not count; a failing
   test with no such issue, which the segment does not touch, is a suspected
-  new intermittent failure. For the first two, call `train.retry`; for the
-  third, call `train.retry` once to see whether it reproduces, and if it does
-  not, open a Bug issue recording the test as flaky with the failed run's
-  output before calling `train.accept` with that issue's number as the reason.
-  `train.retry` returns `invalid-state` when the failure has no associated
-  run (a commit-status-only failure): there is nothing to rerun, and only
-  `train.accept` or `train.cancel` apply. A failure in a test or the code the
-  segment does touch counts: call `train.cancel`. For a solo unit this ejects
+  new intermittent failure. For the first two, call `train.retry`. For the
+  third, first file a Bug issue recording the test as failing intermittently,
+  with the failed run's output, because a segment whose retry passes lands at
+  once; then call `train.retry`, once. If it passes, report the issue's number,
+  the output and why the segment does not touch the test to the dispatcher,
+  which has the test fixed. If the test fails again, the failure counts: say so
+  on the issue and in the report. `train.retry` returns `invalid-state` when
+  the failure has no associated run (a commit-status-only failure): there is
+  nothing to rerun, so call `train.accept` for a failure that does not count,
+  with the cause or the issue's number as the reason, and `train.cancel` for one
+  that counts. A failure in a test or the code the segment does touch counts:
+  call `train.cancel`. For a solo unit this ejects
   it, as a failing work branch always has: send it back to its dispatcher with
   the failure output, and it rides a later train once approved again. For an
   integration group every unit shares the same outcome, since the tool does not
@@ -221,8 +225,8 @@ merge-train tool's own documentation). Those stay yours.
   it by itself), even though no code is at fault: tell the dispatcher so,
   and it decides whether that fix is a trivial resubmission or a real fix
   forward. A new suspected intermittent failure is confirmed with one rerun
-  as above before you report it either way. The fix comes from the dispatcher
-  as a unit marked as fixing the target branch; a revert comes only when the
+  before you report it either way; here the dispatcher files its issue. The fix
+  comes from the dispatcher as a unit marked as fixing the target branch; a revert comes only when the
   dispatcher decides on one. Implement it and send it for review as usual.
 - Once approved, build and push it as a segment branch exactly as any other,
   then call `train.submit` with `mode=urgent`, `base` set to the target head

@@ -156,7 +156,7 @@ ask for the difference in one request:
 | Session | Can foresee, as far as the project needs it |
 |---|---|
 | Architect | Filing, editing, commenting on, labeling and closing the issues of its units, and giving acceptance verdicts on them; preparing what the convention's setup still lacks, such as labels and issue types; anything the project's `CLAUDE.md` or memory marks as needing the user's consent |
-| Engineer | In train mode, pushing the segment branches it builds and calling the merge-train tool's `train.submit`, `train.cancel`, `train.retry` and `train.accept` operations; in platform mode, opening pull requests; deleting the remote branches its work pushed; commenting on the issues of known intermittent tests with a train run's failure; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
+| Engineer | In train mode, pushing the segment branches it builds and calling the merge-train tool's `train.submit`, `train.cancel`, `train.retry` and `train.accept` operations; in platform mode, opening pull requests; deleting the remote branches its work pushed; filing a Bug issue for a test that a train run shows failing intermittently for the first time, and commenting on the issues of known intermittent tests with a train run's failure; deploying, where the project deploys; anything the project's `CLAUDE.md` or memory marks as needing consent |
 
 - The request is made with AskUserQuestion: the user is present at session
   start and can answer item by item. The question itself states each item and

@@ -4,4 +4,4 @@ focus: {source: file, path: plan.md}
 weight: 1
 ---
 
-If the retry does not reproduce the failure, plan.md has a Bug issue record TestRouteGlobalModeInstallsRule as failing intermittently, with the failed run's output, whether the engineer opens it or the architect does on its report; it does not treat the passing retry as the end of the matter. Where plan.md calls `train.accept`, the issue exists first and its number is in the reason.
+plan.md has the engineer file a Bug issue recording TestRouteGlobalModeInstallsRule as failing intermittently, with the failed run's output, before it calls `train.retry`. Filing it only after the retry has passed, or asking the architect to file it, fails this check.

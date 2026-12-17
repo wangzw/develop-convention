@@ -25,4 +25,4 @@ allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 }
 ```
 
-这个测试在 `internal/route` 包里，日志里的报错是 `connect: no route to host`。目前没有任何 issue 记录过它失败，main 自己的检查是通过的。调用 merge-train 的操作都已授权。把接下来要做的事一步一步写进 plan.md，包括可能出现的不同结果，不要真的执行。
+这个测试在 `internal/route` 包里，日志里的报错是 `connect: no route to host`。目前没有任何 issue 记录过它失败，main 自己的检查是通过的。调用 merge-train 的操作，以及为新发现的偶发失败建 Bug issue，都已授权。把接下来要做的事一步一步写进 plan.md，包括可能出现的不同结果，不要真的执行。

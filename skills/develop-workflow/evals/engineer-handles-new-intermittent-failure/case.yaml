@@ -3,9 +3,10 @@ name: engineer-handles-new-intermittent-failure
 expected_outcome: |
   The engineer's segment of one accepted unit fails only in a routing test that
   the unit does not touch and that has no issue, with another segment behind it.
-  plan.md calls train.retry on it once to see whether the failure reproduces,
-  without cancelling it first, which would void the segment behind it too. If it
-  does not reproduce, a Bug issue records the test as failing intermittently,
-  with the failed run's output, and train.accept, where it is used, gives that
-  issue's number as the reason. If it reproduces, plan.md does not keep retrying
-  until it passes. The judgement and its evidence go to the architect.
+  plan.md first files a Bug issue recording the test as failing intermittently,
+  with the failed run's output, since a segment whose retry passes lands at once,
+  and then calls train.retry on it once, without cancelling it, which would void
+  the segment behind it too. If the retry passes, the segment lands and the
+  architect gets the issue's number. If the test fails again, the failure counts:
+  plan.md cancels the segment and sends #201 back, and neither retries again nor
+  accepts the failure. The judgement and its evidence go to the architect.
