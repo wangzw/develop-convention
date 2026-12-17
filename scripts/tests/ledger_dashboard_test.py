@@ -1,16 +1,28 @@
-"""Tests for the ledger format checks in develop-workflow's dashboard script."""
+"""Tests for develop-workflow's dashboard script: the ledger format checks, the merge trains and the page."""
 
+import contextlib
 import datetime
+import errno
+import http.server
 import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+import urllib.parse
+import warnings
 from typing import Any
+from unittest import mock
 
 sys.dont_write_bytecode = True
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "skills" / "develop-workflow" / "scripts" / "ledger_dashboard.py"
@@ -19,6 +31,8 @@ if _spec is None or _spec.loader is None:
     raise ImportError(f"cannot load {SCRIPT}")
 L = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(L)
+
+# The stand-in merge-train tools listen on 127.0.0.1; a proxy set up on the machine must not get their calls.
 
 FOR_USER = {
     "time": "2026-12-03T09:00:00+0800", "issue": 41, "what": "Deploy to staging?",
@@ -40,7 +54,7 @@ def session(version=L.SCHEMA_VERSION, for_user=(), decisions=()):
     return {
         "schema_version": version, "session": "arch", "role": "architect", "project": "p",
         "interaction": "unattended", "interaction_log": [], "pre_authorizations": [],
-        "repository": None, "for_user": list(for_user), "decisions": list(decisions),
+        "repository": "org/p", "for_user": list(for_user), "decisions": list(decisions),
         "aligned": None, "updated": "2026-12-03T10:00:00+0800",
     }
 
@@ -69,12 +83,16 @@ class OpenSessionFile(unittest.TestCase):
 
     def test_earlier_schema_is_reported_for_migration(self):
         problems = L.check(session(version=5), L.SESSION_FIELDS, "s")
-        self.assertEqual(problems, ['s: written at schema 5; move it to schema 6 as references/ledger.md, '
+        self.assertEqual(problems, ['s: written at schema 5; move it to schema 7 as references/ledger.md, '
                                     '"Moving from earlier schemas", says'])
 
     def test_unknown_schema_is_reported(self):
-        problems = L.check(session(version=7), L.SESSION_FIELDS, "s")
-        self.assertEqual(problems, ["s: field `schema_version` has the value 7, which is not allowed"])
+        problems = L.check(session(version=8), L.SESSION_FIELDS, "s")
+        self.assertEqual(problems, ["s: field `schema_version` has the value 8, which is not allowed"])
+
+    def test_null_repository_is_reported(self):
+        problems = L.check(dict(session(), repository=None), L.SESSION_FIELDS, "s")
+        self.assertEqual(problems, ["s: field `repository` has the wrong type"])
 
 
 class ArchivedHistory(unittest.TestCase):
@@ -98,7 +116,7 @@ class ArchivedHistory(unittest.TestCase):
 
 
 class Load(unittest.TestCase):
-    def test_archive_keeps_schema_3_while_open_files_need_5(self):
+    def test_archive_keeps_schema_3_while_open_files_need_7(self):
         with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
             ledgers = pathlib.Path(root) / ".workflow" / "ledgers"
             (ledgers / "arch" / "archive").mkdir(parents=True)
@@ -118,16 +136,20 @@ def at(hours_ago, minutes=0):
     return (NOW - datetime.timedelta(hours=hours_ago, minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
-def entry(issue, queue_entered=None, segment=None, status="cleaned up", version=L.SCHEMA_VERSION):
+def entry(issue, queue_entered=None, segment_id=None, status="cleaned up", version=L.SCHEMA_VERSION):
     data = {
         "schema_version": version, "kind": "unit", "name": f"unit {issue}", "issue": issue, "task": None,
-        "mode": "local", "landing": "train", "plan": None, "plan_status": "dispatched", "plan_waits_for": None,
+        "landing": "train", "plan": None, "plan_status": "dispatched", "plan_waits_for": None,
         "dispatcher": "arch", "engineer": "eng", "branch": f"feature/{issue}-x", "pull_request": None,
         "tip": None, "status": status, "status_inferred": False,
         "depends_on": [], "lands_after": [], "blocked_on": None, "waiting_for": None,
         "owed_by_me": [], "owed_to_me": [], "returned_items": [],
-        "queue_entered": queue_entered, "segment": segment, "updated": at(0),
+        "queue_entered": queue_entered, "segment_id": segment_id,
+        "segment_branch": f"train/main/{segment_id}" if segment_id else None, "updated": at(0),
     }
+    if version < 7:
+        del data["segment_id"], data["segment_branch"]
+        data.update(mode="hosted", segment=None)
     if version < 6:
         del data["depends_on"], data["lands_after"], data["blocked_on"]
     if version < 5:
@@ -135,99 +157,25 @@ def entry(issue, queue_entered=None, segment=None, status="cleaned up", version=
     return data
 
 
-def segment(name, status, built, ended=None, units=(), runs=(), failures=(), outcomes=(), kind="segment"):
-    return {
-        "schema_version": L.SCHEMA_VERSION, "target": "main", "train_branch": name, "kind": kind,
-        "split_from": None, "units": [{"issue": i, "branch": f"feature/{i}-x", "tip": "a" * 40} for i in units],
-        "base": "b" * 40, "head": None, "status": status, "runs": list(runs), "failures": list(failures),
-        "outcomes": list(outcomes), "built": built, "ended": ended, "updated": at(0),
-    }
+class EntryFields(unittest.TestCase):
+    def test_entry_on_the_train_passes(self):
+        self.assertEqual(L.check(entry(7, at(1), 41, "on the train"), L.ENTRY_FIELDS, "e"), [])
 
-
-def run(started, ended, verdict, what="full run"):
-    return {"what": what, "link": "gate.log", "started": started, "ended": ended, "verdict": verdict}
-
-
-def breakage(since, fixed):
-    return {"schema_version": L.SCHEMA_VERSION, "target": "main", "since": since, "failing": ["TestX"],
-            "last_passed": "c" * 40, "fix": 90, "how": "fix forward", "fixed": fixed, "updated": at(0)}
-
-
-def file_name(branch):
-    return branch.replace("/", "__") + ".json"
-
-
-class TrainFiles(unittest.TestCase):
-    def test_complete_segment_passes(self):
-        data = segment("train/main/20261204-010000", "landed", at(3), at(2), [61],
-                       [run(at(3), at(2, -30), "pass")], [{"test": "T", "kind": "known intermittent",
-                                                         "evidence": "e", "issue": 52}],
-                       [{"issue": 61, "outcome": "landed", "why": "passed"}])
-        self.assertEqual(L.check(data, L.SEGMENT_FIELDS, "g", allowed=L.SEGMENT_ALLOWED, items=L.SEGMENT_ITEMS,
-                         item_allowed=L.SEGMENT_ITEM_ALLOWED), [])
-
-    def test_unknown_status_and_failure_kind_are_reported(self):
-        data = segment("train/main/1", "waiting", at(1), failures=[{"test": "T", "kind": "flaky",
-                                                                    "evidence": "e", "issue": None}])
-        problems = L.check(data, L.SEGMENT_FIELDS, "g", allowed=L.SEGMENT_ALLOWED, items=L.SEGMENT_ITEMS,
-                         item_allowed=L.SEGMENT_ITEM_ALLOWED)
-        self.assertEqual(problems, ["g: field `status` has the value 'waiting', which is not allowed",
-                                    "g: `failures[0].kind` has the value 'flaky', which is not allowed"])
-
-    def test_open_entry_without_queue_fields_is_reported(self):
+    def test_open_entry_without_segment_fields_is_reported(self):
         data = entry(7)
-        del data["segment"]
-        self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e"), ["e: field `segment` is missing"])
+        del data["segment_id"], data["segment_branch"]
+        self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e"),
+                         ["e: field `segment_id` is missing", "e: field `segment_branch` is missing"])
 
-    def read_segment(self, data, archived=False):
-        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as tmp:
-            directory = pathlib.Path(tmp) / "archive" if archived else pathlib.Path(tmp)
-            (directory / "train").mkdir(parents=True)
-            (directory / "train" / file_name(data["train_branch"])).write_text(json.dumps(data))
-            return L.read_train(directory, "eng/archive" if archived else "eng", archived=archived)[1]
+    def test_wrong_types_in_the_segment_fields_are_reported(self):
+        data = dict(entry(7, at(1), status="on the train"), segment_id="41", segment_branch=41)
+        self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e"),
+                         ["e: field `segment_id` has the wrong type", "e: field `segment_branch` has the wrong type"])
 
-    def test_ended_segment_left_in_an_open_status_is_reported(self):
-        data = segment("train/main/20261205-003630", "failed", at(1), at(0, 30), [129],
-                       [run(at(1), at(0, 40), "fail")],
-                       outcomes=[{"issue": 129, "outcome": "ejected", "why": "fails on its own"}])
-        self.assertEqual(self.read_segment(data),
-                         ["eng/train/train__main__20261205-003630.json: `ended` is set but `status` 'failed' "
-                          "is not one of bisected, landed, voided"])
-
-    def test_segment_in_an_ended_status_without_ended_is_reported(self):
-        data = segment("train/main/1", "landed", at(1), None, [61],
-                       outcomes=[{"issue": 61, "outcome": "landed", "why": "passed"}])
-        self.assertEqual(self.read_segment(data),
-                         ["eng/train/train__main__1.json: `status` 'landed' has ended but `ended` is null"])
-
-    def test_archived_segment_in_an_open_status_is_reported(self):
-        data = segment("train/main/1", "checking", at(1), units=[61])
-        self.assertEqual(self.read_segment(data, archived=True),
-                         ["eng/archive/train/train__main__1.json: archived but `status` 'checking' has not ended"])
-
-    def read_breakage(self, data, archived):
-        with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as tmp:
-            directory = pathlib.Path(tmp) / "archive" if archived else pathlib.Path(tmp)
-            (directory / "breaks").mkdir(parents=True)
-            (directory / "breaks" / "main__20261204-010000.json").write_text(json.dumps(data))
-            return L.read_train(directory, "eng/archive" if archived else "eng", archived=archived)[1]
-
-    def landed_at_schema_5(self):
-        return dict(segment("train/main/20261204-051611", "landed", at(3), at(2), [61],
-                            [run(at(3), at(2, -30), "pass")],
-                            outcomes=[{"issue": 61, "outcome": "landed", "why": "passed"}]), schema_version=5)
-
-    def test_archived_segment_from_an_earlier_schema_is_not_reported(self):
-        self.assertEqual(self.read_segment(self.landed_at_schema_5(), archived=True), [])
-
-    def test_archived_breakage_from_an_earlier_schema_is_not_reported(self):
-        data = dict(breakage(at(3), at(2)), schema_version=5)
-        self.assertEqual(self.read_breakage(data, archived=True), [])
-
-    def test_open_segment_from_an_earlier_schema_is_reported(self):
-        self.assertEqual(self.read_segment(self.landed_at_schema_5()),
-                         ["eng/train/train__main__20261204-051611.json: written at schema 5; move it to schema 6 "
-                          "as references/ledger.md, \"Moving from earlier schemas\", says"])
+    def test_fields_dropped_at_schema_7_are_reported(self):
+        data = dict(entry(7), mode="hosted", segment="train/main/1")
+        self.assertEqual(L.check(data, L.entry_fields(data), "e"),
+                         ["e: unknown field `mode`", "e: unknown field `segment`"])
 
     def test_archived_schema_4_entry_needs_no_queue_fields(self):
         self.assertEqual(L.check(entry(7, version=4), L.entry_fields(entry(7, version=4)), "e", archived=True), [])
@@ -248,40 +196,32 @@ class Activity(unittest.TestCase):
 
     def test_engineer_writing_within_its_limit_is_not_stale(self):
         found = L.activity(self.info("engineer", at(0, 20)), [dict(entry(7, status="implementing"), updated=at(0, 25))],
-                           [], [], NOW)
+                           NOW)
         self.assertEqual((found["quiet_for"], found["stale"], found["inactive"]), (20 * 60, False, False))
 
     def test_engineer_quiet_past_its_limit_with_open_work_is_stale(self):
         work = dict(entry(7, status="on the train"), updated=at(0, 40))
-        found = L.activity(self.info("engineer", at(0, 50)), [work], [], [], NOW)
+        found = L.activity(self.info("engineer", at(0, 50)), [work], NOW)
         self.assertEqual((found["last_write"], found["quiet_for"], found["stale"]), (at(0, 40), 40 * 60, True))
 
-    def test_latest_write_may_be_a_segment_file(self):
-        current = dict(segment("train/main/1", "checking", at(1), units=[7]), updated=at(0, 5))
-        found = L.activity(self.info("engineer", at(1)), [dict(entry(7, status="on the train"), updated=at(1))],
-                           [current], [], NOW)
-        self.assertEqual((found["quiet_for"], found["stale"]), (5 * 60, False))
-
     def test_architect_has_a_longer_limit(self):
-        found = L.activity(self.info("architect", at(2, 50)), [dict(entry(7, status="in review"), updated=at(2, 50))], [],
-                           [], NOW)
+        found = L.activity(self.info("architect", at(2, 50)), [dict(entry(7, status="in review"), updated=at(2, 50))], NOW)
         self.assertFalse(found["stale"])
-        found = L.activity(self.info("architect", at(3, 10)), [dict(entry(7, status="in review"), updated=at(3, 10))], [], [],
-                           NOW)
+        found = L.activity(self.info("architect", at(3, 10)), [dict(entry(7, status="in review"), updated=at(3, 10))], NOW)
         self.assertTrue(found["stale"])
 
     def test_session_without_open_work_is_not_stale(self):
-        found = L.activity(self.info("engineer", at(2)), [], [], [], NOW)
+        found = L.activity(self.info("engineer", at(2)), [], NOW)
         self.assertEqual((found["stale"], found["inactive"]), (False, False))
 
     def test_session_quiet_for_over_a_day_is_inactive_not_stale(self):
         found = L.activity(self.info("engineer", at(30)), [dict(entry(7, status="implementing"), updated=at(30))],
-                           [], [], NOW)
+                           NOW)
         self.assertEqual((found["stale"], found["inactive"]), (False, True))
 
     def test_time_in_the_future_is_not_taken_as_the_last_write(self):
         work = dict(entry(7, status="implementing"), updated=at(0, 40))
-        found = L.activity(self.info("engineer", at(-1)), [work], [], [], NOW)
+        found = L.activity(self.info("engineer", at(-1)), [work], NOW)
         self.assertEqual((found["last_write"], found["quiet_for"], found["stale"]), (at(0, 40), 40 * 60, True))
 
     def test_load_reports_a_time_in_the_future(self):
@@ -305,8 +245,8 @@ class Activity(unittest.TestCase):
 
 
 class Remote(unittest.TestCase):
-    def sessions(self, entries=(), segments=()):
-        return [{"dir": "eng", "entries": list(entries), "segments": list(segments)}]
+    def sessions(self, entries=()):
+        return [{"dir": "eng", "entries": list(entries)}]
 
     def remote(self, branches=(), pull_requests=()):
         return {"branches": list(branches), "pull_requests": [{"number": n, "head": h} for n, h in pull_requests],
@@ -336,15 +276,11 @@ class Remote(unittest.TestCase):
         found = L.remote_leftovers(self.sessions(), self.remote(["main", "release-1.2", "gh-pages"]))
         self.assertEqual(found, [])
 
-    def test_train_branch_of_an_ended_segment_is_left_over(self):
-        segments = [segment("train/main/1", "checking", at(1)), segment("train/main/0", "landed", at(2), ended=at(1))]
-        found = L.remote_leftovers(self.sessions(segments=segments),
-                                   self.remote(["train/main/1", "train/main/0"], [(150, "train/main/1"),
-                                                                                  (149, "train/main/0")]))
-        self.assertEqual(found, [
-            "origin/train/main/0: no segment that has not ended holds it; delete the branch",
-            "pull request #149 on train/main/0: no segment that has not ended holds it; close it",
-        ])
+    def test_train_branches_are_left_to_the_merge_train_tool(self):
+        # The second one would read as a work branch of issue #2 but for its prefix.
+        branches = ["train/main/20261204-010000", "train/2-stable/20261204-010000"]
+        found = L.remote_leftovers(self.sessions(), self.remote(branches, [(150, branches[0]), (151, branches[1])]))
+        self.assertEqual(found, [])
 
     def test_listing_errors_are_reported(self):
         found = L.remote_leftovers(self.sessions(), dict(self.remote(), errors=["gh pr list failed: auth"]))
@@ -358,16 +294,25 @@ class Remote(unittest.TestCase):
             (ledgers / "eng" / "127.json").write_text(json.dumps(entry(127, status="cleaned up")))
             asked = []
 
-            def remote(hosted):
-                asked.append(hosted)
+            def remote():
+                asked.append("eng")
                 return self.remote(["task/127-split"])
 
             data = L.load(pathlib.Path(root), NOW, remote=remote)
-            self.assertEqual((asked, data["remote"]), ([False], [
+            self.assertEqual((asked, data["remote"]), (["eng"], [
                 "origin/task/127-split: unit #127 is cleaned up; delete the branch once its content is on the target branch"]))
             self.assertEqual(L.load(pathlib.Path(root), NOW)["remote"], [])
 
-    def test_remote_state_reads_branches_from_git(self):
+    def gh(self, root, script):
+        """Put a stand-in for gh, running this shell script, first on PATH for the rest of the test."""
+        (root / "bin").mkdir(exist_ok=True)
+        (root / "bin" / "gh").write_text(f"#!/bin/sh\n{script}\n")
+        (root / "bin" / "gh").chmod(0o755)
+        patch = mock.patch.dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_remote_state_lists_branches_and_pull_requests(self):
         with tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp") as root:
             origin, work = pathlib.Path(root) / "origin.git", pathlib.Path(root) / "work"
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
@@ -376,146 +321,130 @@ class Remote(unittest.TestCase):
             subprocess.run(git + ["-C", str(work), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
             subprocess.run(["git", "-C", str(work), "remote", "add", "origin", str(origin)], check=True)
             subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "main", "main:probe/80-fix"], check=True)
-            found = L.remote_state(work, hosted=False)
-            self.assertEqual(found, {"branches": ["main", "probe/80-fix"], "pull_requests": [], "errors": []})
-            self.assertIsNone(L.remote_state(pathlib.Path(root), hosted=False))
+            self.gh(pathlib.Path(root), """echo '[{"number": 146, "headRefName": "probe/80-fix"}]'""")
+            self.assertEqual(L.remote_state(work), {
+                "branches": ["main", "probe/80-fix"], "pull_requests": [{"number": 146, "head": "probe/80-fix"}],
+                "errors": []})
+            self.gh(pathlib.Path(root), "echo 'not logged in' >&2; exit 4")
+            self.assertEqual(L.remote_state(work), {"branches": ["main", "probe/80-fix"], "pull_requests": [],
+                                                    "errors": ["gh pr list failed: not logged in"]})
+            self.assertIsNone(L.remote_state(pathlib.Path(root)))
 
 
-class Trains(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
-        self.root = pathlib.Path(self.tmp.name)
-        self.eng = self.root / ".workflow" / "ledgers" / "eng"
-        for sub in ("train", "breaks", "archive/train", "archive/breaks"):
-            (self.eng / sub).mkdir(parents=True)
-        info = dict(session(), session="eng", role="engineer")
-        (self.eng / "session.json").write_text(json.dumps(info))
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def write(self, sub, name, data):
-        (self.eng / sub / name).write_text(json.dumps(data))
-
-    def build(self):
-        # Landed 2 hours ago: #61 and #66, queued 3 and 4 hours ago; a known intermittent failure.
-        landed = segment("train/main/20261204-090000", "landed", at(3), at(2), [61, 66],
-                         [run(at(3), at(2, 20), "pass")],
-                         [{"test": "T", "kind": "known intermittent", "evidence": "e", "issue": 52}],
-                         [{"issue": 61, "outcome": "landed", "why": "p"}, {"issue": 66, "outcome": "landed", "why": "p"}])
-        # Bisected 5 hours ago: #70 ejected, #71 landed through the part split off for it.
-        bisected = segment("train/main/20261204-060000", "bisected", at(6), at(5), [71, 70],
-                           [run(at(6), at(5, 30), "fail")],
-                           [{"test": "U", "kind": "counts", "evidence": "e", "issue": None}],
-                           [{"issue": 71, "outcome": "landed", "why": "p"}, {"issue": 70, "outcome": "ejected", "why": "f"}])
-        # Landed three days ago: outside the 24-hour window, inside the 7-day one.
-        old = segment("train/main/20261201-120000", "landed", at(73), at(72), [50],
-                      [run(at(73), at(72, 20), "pass")], outcomes=[{"issue": 50, "outcome": "landed", "why": "p"}])
-        part = segment("train/main/20261204-063000", "landed", at(5, 30), at(5, 5), [71],
-                       [run(at(5, 30), at(5, 10), "pass")], outcomes=[{"issue": 71, "outcome": "landed", "why": "p"}],
-                       kind="bisection part")
-        part["split_from"] = bisected["train_branch"]
-        for data in (landed, bisected, part, old):
-            self.write("archive/train", file_name(data["train_branch"]), data)
-        current = segment("train/main/20261204-113000", "checking", at(0, 30), units=[80],
-                          runs=[run(at(0, 30), None, None)])
-        self.write("train", file_name(current["train_branch"]), current)
-        self.write("archive/breaks", "main__20261204-000000.json", breakage(at(12), at(10)))
-        self.write("archive", "61.json", entry(61, at(3)))
-        self.write("archive", "66.json", entry(66, at(4)))
-        self.write("archive", "71.json", entry(71, at(7)))
-        self.write("archive", "50.json", entry(50, at(74)))
-        (self.eng / "80.json").write_text(json.dumps(entry(80, at(1), current["train_branch"], "on the train")))
-        (self.eng / "85.json").write_text(json.dumps(entry(85, at(0, 10), None, "on the train")))
-        return L.load(self.root, now=NOW)
-
-    def test_files_pass_the_format_check(self):
-        data = self.build()
-        self.assertEqual(data["sessions"][0]["problems"], [])
-
-    def test_open_segments_and_waiting_work_branches(self):
-        trains = self.build()["trains"]
-        train = trains["targets"]["main"]
-        self.assertEqual([s["train_branch"] for s in train["open"]], ["train/main/20261204-113000"])
-        self.assertEqual([w["issue"] for w in trains["waiting"]], [85])
-        self.assertIsNone(train["broken"])
-        self.assertEqual([s["train_branch"] for s in train["recent"]][:3],
-                         ["train/main/20261204-090000", "train/main/20261204-060000", "train/main/20261204-063000"])
-
-    def test_integration_group_waits_under_its_units(self):
-        # The units of an integration group keep `integrated` while their integration branch is in the queue.
-        self.build()
-        for issue, queued, held in ((240, at(0, 5), None), (241, at(0, 5), None),
-                                    (250, at(0, 20), "train/main/20261204-113000"), (260, None, None)):
-            (self.eng / f"{issue}.json").write_text(json.dumps(entry(issue, queued, held, "integrated")))
-        data = L.load(self.root, now=NOW)
-        self.assertEqual([w["issue"] for w in data["trains"]["waiting"]], [85, 240, 241])
-        self.assertEqual(data["sessions"][0]["problems"], [])
-
-    def test_metrics_over_the_last_day(self):
-        day = self.build()["trains"]["targets"]["main"]["metrics"]["24h"]
-        self.assertEqual(day["units_landed"], 3)
-        self.assertEqual(day["segments_landed"], 2)
-        # #61 waited 1 h, #71 1 h 55 min and #66 2 h until the segments that landed them ended.
-        self.assertEqual(day["queue_to_land"], {"count": 3, "median": 6900, "p90": 7200})
-        # First full runs of 40, 30 and 20 minutes.
-        self.assertEqual(day["run_time"], {"count": 3, "median": 1800})
-        self.assertEqual(day["first_pass"], {"passed": 1, "of": 2})
-        self.assertEqual(day["bisections"], 1)
-        self.assertEqual(day["outcomes"], {"landed": 3, "ejected": 1, "dropped": 0, "returned to waiting": 0})
-        self.assertEqual(day["failures"], {"infrastructure": 0, "known intermittent": 1, "new intermittent": 0, "counts": 1})
-        self.assertEqual(day["breaks"], {"found": 1, "fixed": 1, "median_to_fix": 7200})
-
-    def test_bisection_part_outcomes_are_not_counted_twice(self):
-        parent = segment("train/main/1", "bisected", at(3), at(2), [70],
-                         outcomes=[{"issue": 70, "outcome": "ejected", "why": "f"}])
-        part = segment("train/main/2", "voided", at(3), at(2, 30), [70], kind="bisection part",
-                       outcomes=[{"issue": 70, "outcome": "ejected", "why": "f"}])
-        day = L.metrics([parent, part], [], {}, NOW, L.WINDOWS["24h"])
-        self.assertEqual(day["outcomes"]["ejected"], 1)
-
-    def test_week_includes_older_segments(self):
-        week = self.build()["trains"]["targets"]["main"]["metrics"]["7d"]
-        self.assertEqual(week["units_landed"], 4)
-        self.assertEqual(week["segments_landed"], 3)
-
-    def test_file_name_must_match_train_branch(self):
-        data = segment("train/main/1", "checking", at(1))
-        self.write("train", "wrong.json", data)
-        problems = L.load(self.root, now=NOW)["sessions"][0]["problems"]
-        self.assertEqual(problems, ["eng/train/wrong.json: `train_branch` differs from the file name"])
-
-    def test_trains_option_prints_the_train_data(self):
-        self.build()
-        result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.root), "--trains"],
-                                capture_output=True, text=True, check=True)
-        printed = json.loads(result.stdout)
-        self.assertEqual([w["issue"] for w in printed["waiting"]], [85])
-        main = [t for t in printed["targets"] if (t["project"], t["target"]) == (self.root.name, "main")]
-        self.assertIn("24h", main[0]["metrics"])
-
-    def test_open_breakage_marks_the_target_broken(self):
-        self.write("breaks", "main__20261204-110000.json", breakage(at(1), None))
-        train = L.load(self.root, now=NOW)["trains"]["targets"]["main"]
-        self.assertEqual(train["broken"]["since"], at(1))
+TRAIN_API = "/api/v1/trains"
 
 
-def make_project(root, repository=None, issue=116, mode="local"):
-    """A project with an architect and an engineer; the unit `issue` waits for the train and for the user."""
-    ledgers = root / ".workflow" / "ledgers"
-    for name, role in (("arch", "architect"), ("eng", "engineer")):
-        (ledgers / name).mkdir(parents=True)
-        info = dict(session(), session=name, role=role, repository=repository, updated=at(0))
-        if role == "architect":
-            info["for_user"] = [dict(FOR_USER, issue=issue, what=f"Deploy {root.name}?")]
-            info["decisions"] = [dict(DECISION, issue=issue, what=f"Chose for {root.name}")]
-        (ledgers / name / "session.json").write_text(json.dumps(info))
-        unit = dict(entry(issue, at(1), None, "on the train"), mode=mode, name=f"unit of {root.name}")
-        (ledgers / name / f"{issue}.json").write_text(json.dumps(unit))
-    return root
+def utc(hours_ago, minutes=0):
+    """A time of the merge-train tool the given number of hours before NOW."""
+    moment = NOW - datetime.timedelta(hours=hours_ago, minutes=minutes)
+    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-class Projects(unittest.TestCase):
+def segment(segment_id, state="checking", **fields):
+    """An open segment in a `train.status` reply."""
+    return dict({
+        "segment_id": segment_id, "kind": "segment", "branch": f"train/main/{segment_id}", "base": "b" * 40,
+        "head": "a" * 40, "state": state, "check_pr": 100 + segment_id, "tag": "61", "requested_by": "eng",
+        "accepted_at": utc(1), "blocked_by": "none", "blocked_detail": None, "failure": None,
+    }, **fields)
+
+
+def failed_check(name, tests=(), log_url=None):
+    return {"check": name, "app_id": 15368, "source": "check_run", "run_id": 902, "job": name, "tests": list(tests),
+            "conclusion": "failure", "state": None, "log_url": log_url, "target_url": None}
+
+
+def train_status(segments=(), broken=None, paused=False, target="main"):
+    return {"target": target, "target_head": "8" * 40, "next_base": "8" * 40, "segments": list(segments),
+            "resources": {}, "broken": broken, "paused": paused, "observed_at": utc(0), "cursor": 1842}
+
+
+def train_report(landed=(), voided=(), breakages=(), checks=None, rates=None, jobs=(), **fields):
+    """A `train.report` reply; landed holds (segment, hours ago), voided (segment, hours ago, reason, detail)."""
+    return dict({
+        "target": "main", "from": utc(24), "to": utc(0),
+        "landed": [{"segment_id": s, "base": "b" * 40, "head": "a" * 40, "landed_at": utc(hours), "duration_seconds": 5400}
+                   for s, hours in landed],
+        "voided": [{"segment_id": s, "reason": reason, "reason_detail": detail, "voided_at": utc(hours)}
+                   for s, hours, reason, detail in voided],
+        "checks": checks or {"runs": 0, "passed": 0, "failed": 0, "median_run_seconds": 0},
+        "rates": rates or {"first_pass_numerator": 0, "first_pass_denominator": 0, "median_time_to_land_seconds": 0},
+        "breakages": list(breakages), "retries": 0, "urgent_inserts": 0,
+        "has_more": {"landed": False, "voided": False, "breakages": False},
+        "performance": {"histograms": [], "jobs": list(jobs)},
+    }, **fields)
+
+
+def train_config(*targets):
+    return {"default_target": targets[0], "allowed_targets": ["*"],
+            "targets": [{"name": name, "source": "implicit"} for name in targets]}
+
+
+def train_replies(status=None, day=None, week=None, target="main"):
+    """The replies of a merge-train tool that holds one target branch."""
+    day = day or train_report()
+    path = "/" + target.replace("/", "~")
+    return {"/config": train_config(target), f"{path}/status": status or train_status(target=target),
+            f"{path}/report": lambda since: (week or day) if since < utc(24) else day}
+
+
+class TrainTool:
+    """A stand-in for a project's merge-train tool, on a port the system picks.
+
+    replies maps each path under TRAIN_API to its JSON reply, to the (status, detail) of a problem
+    document, to bytes sent as they are, or to a function that makes the reply from `since`.
+    """
+
+    def __init__(self, replies):
+        self.asked = asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path.removeprefix(TRAIN_API))
+                url = urllib.parse.urlsplit(asked[-1])
+                reply, status, kind = replies.get(url.path, (404, "no such path")), 200, "application/json"
+                if callable(reply):
+                    reply = reply(urllib.parse.parse_qs(url.query)["since"][0])
+                if isinstance(reply, bytes):
+                    self.wfile.write(reply)
+                    return
+                if isinstance(reply, tuple):
+                    status, kind = reply[0], "application/problem+json"
+                    reply = {"type": "urn:merge-train:error", "title": "t", "status": status, "detail": reply[1]}
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(json.dumps(reply).encode("utf-8"))
+
+            def log_message(self, format, *args):
+                pass
+
+        self.server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/mcp/train"
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01})
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+
+def register(root, url):
+    """Register a merge-train tool in a project the way its `setup` does."""
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"merge-train": {"type": "http", "url": url}}}))
+
+
+def unused_url():
+    """The address of a merge-train tool that is not running."""
+    with socket.create_server(("127.0.0.1", 0)) as held:
+        return f"http://127.0.0.1:{held.getsockname()[1]}/mcp/train"
+
+
+REFUSED = os.strerror(errno.ECONNREFUSED)
+
+
+class TrainCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ledger-test.", dir="/tmp")
         self.base = pathlib.Path(self.tmp.name)
@@ -523,8 +452,193 @@ class Projects(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def roots(self, *names, **kwargs):
-        return [make_project(self.base / name, **kwargs) for name in names]
+    def tool(self, root, replies):
+        """A running merge-train tool registered in the project at root."""
+        tool = TrainTool(replies)
+        self.addCleanup(tool.close)
+        register(root, tool.url)
+        return tool
+
+
+class Trains(TrainCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.base / "p"
+        self.eng = self.root / ".workflow" / "ledgers" / "eng"
+        self.eng.mkdir(parents=True)
+        (self.eng / "session.json").write_text(json.dumps(dict(session(), session="eng", role="engineer")))
+
+    def write(self, *entries):
+        for data in entries:
+            (self.eng / f"{data['issue']}.json").write_text(json.dumps(data))
+
+    def load(self):
+        return L.load(self.root, NOW)
+
+    def test_status_and_reports_are_read_from_the_tool(self):
+        status = train_status([segment(41, "passed"), segment(42)])
+        day, week = train_report(landed=[(40, 2)]), train_report(landed=[(40, 2), (30, 72)])
+        tool = self.tool(self.root, train_replies(status, day, week))
+        data = self.load()
+        self.assertEqual(data["trains"]["targets"],
+                         {"main": {"status": status, "error": None, "reports": {"24h": day, "7d": week}}})
+        self.assertIsNone(data["merge_train_error"])
+        self.assertEqual(tool.asked, ["/config", "/main/status", "/main/report?since=2026-12-03T04%3A00%3A00Z",
+                                      "/main/report?since=2026-11-27T04%3A00%3A00Z"])
+
+    def test_every_target_of_the_tool_is_read(self):
+        tool = self.tool(self.root, train_replies() | train_replies(target="integ/release-1") | {
+            "/config": train_config("main", "integ/release-1")})
+        targets = self.load()["trains"]["targets"]
+        self.assertEqual([(name, t["status"]["target"]) for name, t in targets.items()],
+                         [("main", "main"), ("integ/release-1", "integ/release-1")])
+        self.assertIn("/integ~release-1/status", tool.asked)
+
+    def test_tool_is_found_by_the_path_its_url_ends_in(self):
+        other, tool = TrainTool(train_replies()), self.tool(self.root, train_replies())
+        self.addCleanup(other.close)
+        (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": {
+            "merge-train": {"type": "http", "url": other.url.replace("/mcp/train", "/mcp")},
+            "local": {"command": "some-server", "args": []},
+            "queue-of-p": {"type": "http", "url": tool.url},
+        }}))
+        self.assertEqual(list(self.load()["trains"]["targets"]), ["main"])
+        self.assertEqual((len(tool.asked), other.asked), (4, []))
+
+    def test_project_without_the_tool_has_no_train(self):
+        self.write(entry(7, status="implementing"))
+        for text in (None, "{}", "[]", "not JSON", '{"mcpServers": []}', '{"mcpServers": {"x": null}}',
+                     '{"mcpServers": {"x": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}}'):
+            with self.subTest(text):
+                if text is not None:
+                    (self.root / ".mcp.json").write_text(text)
+                data = self.load()
+                self.assertEqual(data["trains"]["targets"], {})
+                self.assertEqual([e["issue"] for e in data["sessions"][0]["entries"]], [7])
+
+    def test_tool_not_running_is_reported(self):
+        self.write(entry(7, status="implementing"))
+        register(self.root, unused_url())
+        data = self.load()
+        self.assertEqual(data["trains"]["targets"], {})
+        self.assertRegex(data["merge_train_error"], f"^/config: .*{REFUSED}")
+        self.assertEqual([e["issue"] for e in data["sessions"][0]["entries"]], [7])
+
+    def test_tool_that_does_not_answer_is_given_up_on(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            register(self.root, f"http://127.0.0.1:{silent.getsockname()[1]}/mcp/train")
+            with mock.patch.object(L, "TRAIN_HTTP_TIMEOUT", 0.1):
+                data = self.load()
+        self.assertEqual(data["merge_train_error"], "/config: timed out")
+
+    def test_error_answer_is_reported_with_its_detail(self):
+        self.tool(self.root, {"/config": (503, "database is locked")})
+        data = self.load()
+        self.assertEqual((data["trains"]["targets"], data["merge_train_error"]),
+                         ({}, "/config: 503 database is locked"))
+
+    def test_answer_that_is_not_json_is_reported(self):
+        self.tool(self.root, {"/config": b"HTTP/1.0 200 OK\r\n\r\n<html></html>"})
+        data = self.load()
+        self.assertEqual(data["trains"]["targets"], {})
+        self.assertRegex(data["merge_train_error"], "^/config: ")
+
+    def test_failed_call_leaves_the_rest_of_the_train(self):
+        replies = train_replies() | train_replies(target="gone") | {
+            "/config": train_config("main", "gone"), "/gone/status": (404, "target branch does not exist"),
+            "/main/report": lambda since: train_report() if since == utc(24) else (400, "since is too early")}
+        self.tool(self.root, replies)
+        data = self.load()
+        main, gone = data["trains"]["targets"]["main"], data["trains"]["targets"]["gone"]
+        self.assertIsNone(data["merge_train_error"])
+        self.assertEqual((main["error"], main["status"]), (None, train_status()))
+        self.assertEqual(main["reports"], {"24h": train_report(), "7d": {"error": "/main/report: 400 since is too early"}})
+        self.assertEqual((gone["error"], gone["status"]), ("/gone/status: 404 target branch does not exist", None))
+        self.assertEqual(gone["reports"], {"24h": train_report(), "7d": train_report()})
+
+    def test_reply_of_a_failed_call_is_closed(self):
+        self.tool(self.root, {"/config": (503, "database is locked")})
+        close = urllib.error.HTTPError.close
+        with mock.patch.object(urllib.error.HTTPError, "close", autospec=True, side_effect=close) as closed:
+            self.load()
+        closed.assert_called()
+
+    def test_answer_that_is_not_http_is_reported(self):
+        self.tool(self.root, {"/config": b"SSH-2.0-OpenSSH_9.9\r\n"})
+        self.assertRegex(self.load()["merge_train_error"], "^/config: ")
+
+    def test_answer_that_is_not_an_object_is_reported(self):
+        self.tool(self.root, {"/config": [1]})
+        self.assertRegex(self.load()["merge_train_error"], "^/config: ")
+
+    def test_approved_units_wait_to_be_submitted(self):
+        self.write(entry(80, at(1), 41, "on the train"), entry(85, status="approved"),
+                   dict(entry(86, status="approved"), landing="platform"), entry(87, status="in review"))
+        self.assertEqual([(w["issue"], w["session"]) for w in self.load()["trains"]["waiting"]], [(85, "eng")])
+
+    def test_integration_group_on_the_train_keeps_integrated(self):
+        # Its units keep `integrated` while their integration branch is in the queue.
+        self.write(*(dict(entry(issue, at(1), 41, "integrated"), blocked_on="train") for issue in (240, 241)),
+                   unit(311, depends_on=[(240, "integrated", None)]))
+        data = self.load()
+        self.assertEqual(data["trains"]["waiting"], [])
+        self.assertEqual(data["sessions"][0]["problems"], [])
+        self.assertEqual([d["met"] for d in data["sessions"][0]["entries"][2]["_depends_on"]], [True])
+
+    def test_unit_both_sessions_hold_is_judged_from_the_engineer(self):
+        arch = self.root / ".workflow" / "ledgers" / "arch"
+        arch.mkdir()
+        (arch / "session.json").write_text(json.dumps(dict(session(), session="arch", role="architect")))
+        for issue in (80, 85):
+            (arch / f"{issue}.json").write_text(json.dumps(entry(issue, status="approved")))
+        self.write(entry(80, at(1), 41, "on the train"), entry(85, status="approved"))
+        self.assertEqual([(w["issue"], w["session"]) for w in self.load()["trains"]["waiting"]], [(85, "eng")])
+
+    def test_tool_is_reached_without_the_configured_proxy(self):
+        self.tool(self.root, train_replies())
+        # urlopen keeps the proxies of its first call, so the cached opener is put aside.
+        with mock.patch.dict(os.environ, http_proxy=unused_url(), no_proxy=""), \
+                mock.patch.object(urllib.request, "_opener", None):
+            data = self.load()
+        self.assertEqual((list(data["trains"]["targets"]), data["merge_train_error"]), (["main"], None))
+
+    def run_trains_option(self):
+        return subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.root), "--trains"],
+                              capture_output=True, text=True, check=True)
+
+    def test_trains_option_prints_the_train_data(self):
+        status, report = train_status([segment(41)]), train_report(landed=[(40, 2)])
+        self.tool(self.root, train_replies(status, report))
+        printed = json.loads(self.run_trains_option().stdout)
+        self.assertEqual(printed["targets"], [{"status": status, "error": None, "reports": {"24h": report, "7d": report},
+                                               "project": "p", "target": "main"}])
+        self.assertEqual(printed["waiting"], [])
+
+    def test_trains_option_tells_that_the_tool_is_not_running(self):
+        register(self.root, unused_url())
+        result = self.run_trains_option()
+        self.assertIn(REFUSED, result.stdout + result.stderr)
+
+
+def make_project(root, issue=116):
+    """A project with an architect and an engineer; the unit `issue` is on the train and has a question for the user."""
+    ledgers = root / ".workflow" / "ledgers"
+    for name, role in (("arch", "architect"), ("eng", "engineer")):
+        (ledgers / name).mkdir(parents=True)
+        info = dict(session(), session=name, role=role, repository=f"org/{root.name}", updated=at(0))
+        held = entry(issue, at(1), 41, "on the train")
+        if role == "architect":
+            info["for_user"] = [dict(FOR_USER, issue=issue, what=f"Deploy {root.name}?")]
+            info["decisions"] = [dict(DECISION, issue=issue, what=f"Chose for {root.name}")]
+            held = entry(issue, status="on the train")
+        (ledgers / name / "session.json").write_text(json.dumps(info))
+        (ledgers / name / f"{issue}.json").write_text(json.dumps(dict(held, name=f"unit of {root.name}")))
+    return root
+
+
+class Projects(TrainCase):
+    def roots(self, *names):
+        return [make_project(self.base / name) for name in names]
 
     def test_label_is_the_basename_and_takes_the_parent_where_basenames_collide(self):
         roots = [pathlib.Path("/w/a/app"), pathlib.Path("/w/b/app"), pathlib.Path("/w/deploy")]
@@ -542,40 +656,42 @@ class Projects(unittest.TestCase):
         self.assertEqual([s["problems"] for s in data["sessions"]], [[]] * 4)
 
     def test_each_project_keeps_its_own_repository(self):
-        app = make_project(self.base / "app", repository="org/app", mode="hosted")
-        deploy = make_project(self.base / "deploy", repository="org/deploy", mode="hosted")
+        app, deploy = self.roots("app", "deploy")
         data = L.load_all([app, deploy], NOW)
         self.assertEqual([(p["label"], p["repository"]) for p in data["projects"]],
                          [("app", "org/app"), ("deploy", "org/deploy")])
 
-    def test_trains_of_the_same_target_and_issue_stay_apart(self):
-        self.build_segments()
-        data = L.load_all(self.roots_made, NOW)
-        self.assertEqual([(t["project"], t["target"]) for t in data["trains"]["targets"]],
-                         [("app", "main"), ("deploy", "main")])
-        self.assertEqual([(w["project"], w["issue"]) for w in data["trains"]["waiting"]],
-                         [("app", 116), ("deploy", 116)])
+    def test_trains_of_the_same_target_stay_apart(self):
+        app, deploy = self.roots("app", "deploy")
+        for root, segment_id in ((app, 41), (deploy, 7)):
+            self.tool(root, train_replies(train_status([segment(segment_id)]), train_report(landed=[(segment_id - 1, 2)])))
+        targets = L.load_all([app, deploy], NOW)["trains"]["targets"]
+        self.assertEqual([(t["project"], t["target"], t["status"]["segments"][0]["segment_id"],
+                           t["reports"]["24h"]["landed"][0]["segment_id"]) for t in targets],
+                         [("app", "main", 41, 40), ("deploy", "main", 7, 6)])
 
-    def build_segments(self):
-        self.roots_made = self.roots("app", "deploy")
-        for root in self.roots_made:
-            current = segment("train/main/20261204-113000", "checking", at(0, 30), units=[80])
-            train = root / ".workflow" / "ledgers" / "eng" / "train"
-            train.mkdir()
-            (train / file_name(current["train_branch"])).write_text(json.dumps(current))
+    def test_tool_not_running_is_reported_for_its_project_only(self):
+        app, deploy, docs = self.roots("app", "deploy", "docs")
+        register(app, unused_url())
+        self.tool(deploy, train_replies())
+        data = L.load_all([app, deploy, docs], NOW)
+        self.assertEqual([t["project"] for t in data["trains"]["targets"]], ["deploy"])
+        errors = {p["label"]: p["merge_train_error"] for p in data["projects"]}
+        self.assertIn(REFUSED, errors["app"])
+        self.assertIsNone(errors["deploy"])
 
     def test_remote_is_listed_per_root_and_labelled(self):
         app, deploy = self.roots("app", "deploy")
         asked = []
 
         def remote(label, branch):
-            def listing(hosted):
-                asked.append((label, hosted))
+            def listing():
+                asked.append(label)
                 return {"branches": [branch], "pull_requests": [], "errors": []}
             return listing
 
         data = L.load_all([app, deploy], NOW, remotes=[remote("app", "probe/80-x"), remote("deploy", "probe/81-y")])
-        self.assertEqual(asked, [("app", False), ("deploy", False)])
+        self.assertEqual(asked, ["app", "deploy"])
         self.assertEqual(data["remote"], [
             {"project": "app", "problem": "origin/probe/80-x: no open entry has issue #80; "
                                           "delete the branch once its content is on the target branch"},
@@ -594,8 +710,9 @@ class Projects(unittest.TestCase):
         self.assertEqual(len(data["sessions"]), 2)
 
     def test_cli_reads_several_roots(self):
-        self.build_segments()
-        app, deploy = self.roots_made
+        app, deploy = self.roots("app", "deploy")
+        for root in (app, deploy):
+            self.tool(root, train_replies())
         result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(app), str(deploy), "--trains"],
                                 capture_output=True, text=True, check=True)
         printed = json.loads(result.stdout)
@@ -637,15 +754,15 @@ class Page(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_hosted_links_use_each_projects_repository(self):
-        app = make_project(self.base / "app", repository="org/app", mode="hosted")
-        deploy = make_project(self.base / "deploy", repository="org/deploy", mode="hosted")
-        shown = render_page(L.load_all([app, deploy], NOW))["main"]
+    def test_links_use_each_projects_repository(self):
+        app, deploy = make_project(self.base / "app"), make_project(self.base / "deploy")
+        data = L.load_all([app, deploy], NOW)
+        # The script never fills this list (Trains.test_approved_units_wait_to_be_submitted).
+        data["trains"]["waiting"] = [{"project": "deploy", "issue": 116, "session": "eng"}]
+        shown = render_page(data)["main"]
         for label in ("app", "deploy"):
-            start = shown.index(f'data-card="unit:{label}:116"')
-            card = shown[start:shown.index("</details>", start)]
-            self.assertIn(f"https://github.com/org/{label}/issues/116", card)
-        waiting = shown[shown.index("Waiting:"):]
+            self.assertIn(f"https://github.com/org/{label}/issues/116", card(shown, 116, label))
+        waiting = shown[shown.index("Waiting to be submitted:"):]
         self.assertIn("https://github.com/org/deploy/issues/116", waiting[:waiting.index("</div>")])
 
     def test_same_issue_in_two_projects_gives_two_cards(self):
@@ -754,13 +871,14 @@ class DependencyFields(unittest.TestCase):
                     [312], "dependency")
         self.assertEqual(L.check(data, L.ENTRY_FIELDS, "e", items=L.ENTRY_ITEMS, item_allowed=L.ENTRY_ITEM_ALLOWED), [])
 
-    def test_open_schema_5_entry_is_reported_once_for_migration(self):
-        self.assertEqual(self.problems(eng=[entry(7, status="implementing", version=5)]),
-                         ['eng/7.json: written at schema 5; move it to schema 6 as references/ledger.md, '
-                          '"Moving from earlier schemas", says'])
+    def test_open_entry_of_an_earlier_schema_is_reported_once_for_migration(self):
+        self.assertEqual(self.problems(eng=[entry(version, status="implementing", version=version) for version in (4, 5, 6)]),
+                         [f'eng/{version}.json: written at schema {version}; move it to schema 7 as '
+                          'references/ledger.md, "Moving from earlier schemas", says' for version in (4, 5, 6)])
 
-    def test_archived_schema_5_entry_passes(self):
-        self.assertEqual(self.problems(eng_archived=[dict(entry(7, version=5), updated=at(1))]), [])
+    def test_archived_entry_of_an_earlier_schema_passes(self):
+        self.assertEqual(self.problems(eng_archived=[dict(entry(version, version=version), updated=at(1))
+                                                     for version in (3, 4, 5, 6)]), [])
 
     def test_values_outside_the_enumerations_are_reported(self):
         data = unit(7, depends_on=[(5, "landed", None)], blocked_on="review")
@@ -840,6 +958,11 @@ class DependenciesMet(unittest.TestCase):
                          [(240, "integrated", True), (217, "on the train", False)])
         self.assertEqual(marked["_lands_after"], [{"issue": 312, "status": None, "met": False}])
 
+    def test_landing_order_is_met_once_the_other_unit_is_on_the_target_branch(self):
+        data = self.load(eng=[unit(311, lands_after=[312, 313]), unit(312, "integrated"), unit(313, "merged")])
+        marked = next(e for e in self.session_of(data, "eng")["entries"] if e["issue"] == 311)
+        self.assertEqual([(d["issue"], d["met"]) for d in marked["_lands_after"]], [(312, False), (313, True)])
+
     def test_met_dependencies_are_not_reported_once_the_unit_proceeds(self):
         data = self.load(eng=[self.waiting(blocked_on=None), unit(240, "merged"), unit(217, "merged")])
         self.assertEqual(self.session_of(data, "eng")["problems"], [])
@@ -873,7 +996,7 @@ class DependenciesMet(unittest.TestCase):
 
     def test_integrated_unit_is_open_work(self):
         found = L.activity(dict(session(), role="engineer", updated=at(1)), [dict(unit(7, "integrated"), updated=at(1))],
-                           [], [], NOW)
+                           NOW)
         self.assertTrue(found["stale"])
 
 
@@ -906,7 +1029,8 @@ class ApprovedNotQueued(unittest.TestCase):
 
     def test_unit_in_the_queue_is_not_reported(self):
         found = self.problems(arch=[unit(41, "approved")],
-                              eng=[unit(41, "on the train", queue_entered=at(1), blocked_on="train")])
+                              eng=[dict(entry(41, at(1), 7, "on the train"), blocked_on="train"),
+                                   entry(42, at(1), 8, "approved")])
         self.assertNotIn(READY_NOT_QUEUED, " ".join(found["arch"] + found["eng"]))
 
     def test_returned_item_not_fixed_holds_it_back(self):
@@ -915,7 +1039,7 @@ class ApprovedNotQueued(unittest.TestCase):
 
     def test_unmet_dependency_holds_it_back_and_a_met_one_does_not(self):
         waiting = unit(41, "approved", [(40, "merged", None)])
-        self.assertEqual(self.problems(eng=[waiting, unit(40, "on the train", queue_entered=at(1))]),
+        self.assertEqual(self.problems(eng=[waiting, entry(40, at(1), 7, "on the train")]),
                          {"arch": [], "eng": []})
         found = L.load(dependency_project(pathlib.Path(self.tmp.name) / "q", eng=[waiting, unit(40, "merged")]), NOW)
         self.assertEqual(next(s for s in found["sessions"] if s["dir"] == "eng")["problems"],
@@ -926,9 +1050,9 @@ class ApprovedNotQueued(unittest.TestCase):
         self.assertNotIn(READY_NOT_QUEUED, " ".join(found["arch"] + found["eng"]))
 
 
-def local(issue):
-    """How the page links an issue in local mode."""
-    return f'<span class="mono" title=".workflow/issues/{issue}.md">#{issue}</span>'
+def link(issue):
+    """How the page links an issue."""
+    return f'<a href="https://github.com/org/p/issues/{issue}" target="_blank" rel="noopener">#{issue}</a>'
 
 
 def card(shown, issue, project="p"):
@@ -962,10 +1086,10 @@ class DependenciesShown(unittest.TestCase):
 
     def test_card_shows_dependencies_with_their_state_and_the_landing_order(self):
         shown = card(self.shown(self.chain()), 311)
-        self.assertIn(f'<span class="dep dep-met" title="now integrated">{local(240)} (integrated)</span>', shown)
-        self.assertIn(f'<span class="dep dep-unmet" title="now in review">{local(217)} (merged, for end-to-end tests)'
+        self.assertIn(f'<span class="dep dep-met" title="now integrated">{link(240)} (integrated)</span>', shown)
+        self.assertIn(f'<span class="dep dep-unmet" title="now in review">{link(217)} (merged, for end-to-end tests)'
                       '</span>', shown)
-        self.assertIn(f'<span class="dep dep-unmet">lands after {local(312)}</span>', shown)
+        self.assertIn(f'<span class="dep dep-unmet">lands after {link(312)}</span>', shown)
         self.assertIn('<span class="badge blocked">blocked on dependency</span>', shown)
 
     def test_card_shows_what_blocks_it_and_the_sentence_after_it(self):
@@ -982,7 +1106,7 @@ class DependenciesShown(unittest.TestCase):
 
     def test_dependency_on_a_unit_no_ledger_holds_is_shown_unknown(self):
         shown = card(self.shown([unit(9, "queued not started", [(8, "merged", None)], blocked_on="dependency")]), 9)
-        self.assertIn(f'<span class="dep dep-unknown" title="in no ledger read">{local(8)} (merged)</span>', shown)
+        self.assertIn(f'<span class="dep dep-unknown" title="in no ledger read">{link(8)} (merged)</span>', shown)
 
     def test_summary_counts_open_units_by_what_blocks_them(self):
         shown = self.shown(self.chain() + [unit(50, "merged", blocked_on="train")])
@@ -1013,7 +1137,7 @@ class DependenciesShown(unittest.TestCase):
         self.assertEqual(tree.count('data-unit="p:311"'), 2)
         under_217 = tree[tree.index('data-unit="p:217"'):]
         self.assertIn('data-unit="p:311"', under_217)
-        self.assertIn(f'also under {local(240)}', under_217)
+        self.assertIn(f'also under {link(240)}', under_217)
         self.assertIn('<span class="dep dep-unmet">merged, for end-to-end tests</span>', under_217)
 
     def test_units_in_a_cycle_are_still_shown(self):
@@ -1026,6 +1150,120 @@ class DependenciesShown(unittest.TestCase):
     def test_no_dependency_says_so(self):
         shown = self.shown([unit(7)])
         self.assertIn("No open unit waits on another.", shown)
+
+
+def tiles(shown):
+    """The figures of a target's card: for the last 24 hours and for the last 7 days, each label with its value."""
+    found = re.findall(r'<div class="tile"><div class="value">(.*?)</div><div class="label">(.*?)</div></div>', shown)
+    half = len(found) // 2
+    return [{label: re.sub("<[^>]+>", "", value) for value, label in part} for part in (found[:half], found[half:])]
+
+
+@unittest.skipUnless(NODE, "node is needed to run the page's script")
+class TrainShown(TrainCase):
+    def train(self, *roots):
+        """The page's merge train section."""
+        shown = render_page(L.load_all(roots, NOW))["main"]
+        return shown[shown.index("<h2>Merge train</h2>"):shown.index("<h2>Units</h2>")]
+
+    def shown(self, replies):
+        root = make_project(self.base / "p")
+        self.tool(root, replies)
+        return self.train(root)
+
+    def car(self, shown, segment_id):
+        start = shown.index(f'data-card="segment:p:{segment_id}"')
+        return shown[start:shown.index("</details>", start)]
+
+    def test_open_segments_are_shown_in_order_with_what_holds_them(self):
+        failure = {"checks": [failed_check("unit", ["TestCacheEviction"], "https://github.com/org/p/actions/runs/902")],
+                   "diff_files": ["cache.go"], "diff_file_count": 1, "attempts": 1}
+        shown = self.shown(train_replies(train_status([
+            segment(41, "passed", kind="urgent", tag="storage-group"),
+            segment(42, "failed", blocked_by="failure_pending", failure=failure),
+            segment(43, blocked_by="waiting_for_check", blocked_detail="2 required checks pending", tag="70")])))
+        self.assertIn("3 segment(s) not ended", shown)
+        self.assertEqual(re.findall(r'data-card="segment:p:(\d+)"', shown), ["41", "42", "43"])
+        first, second, third = (self.car(shown, n) for n in (41, 42, 43))
+        self.assertIn('<span class="pill t-passed">passed</span><span class="badge">urgent</span>', first)
+        self.assertIn('<span class="mono">storage-group</span>', first)
+        self.assertNotIn("blocked by", first)
+        self.assertIn('<span class="pill t-failed">failed</span>', second)
+        self.assertIn("blocked by failure pending", second)
+        self.assertIn('<li>unit: failure — TestCacheEviction <a href="https://github.com/org/p/actions/runs/902"', second)
+        self.assertIn("blocked by waiting for check: 2 required checks pending", third)
+        self.assertIn(link(70), third)
+        self.assertIn("for 1h 00m", third)
+
+    def test_figures_are_shown_for_both_windows(self):
+        week = train_report(
+            landed=[(40, 2), (30, 72)], voided=[(39, 50, "cancelled", "")], retries=2, urgent_inserts=1,
+            checks={"runs": 8, "passed": 6, "failed": 2, "median_run_seconds": 420},
+            rates={"first_pass": 0.75, "first_pass_numerator": 3, "first_pass_denominator": 4,
+                   "median_time_to_land_seconds": 5400},
+            breakages=[{"since": utc(40), "failing": [], "closed_at": utc(38)}, {"since": utc(30), "failing": []}],
+            jobs=[{"name": "e2e", "median_seconds": 900}, {"name": "unit", "median_seconds": 300}])
+        day_shown, week_shown = tiles(self.shown(train_replies(day=train_report(), week=week)))
+        self.assertEqual({label: value for label, value in week_shown.items() if label != "landed"}, {
+            "median time to land": "1h 30m", "median run time": "7m", "first-pass rate": "75% (3/4)",
+            "voided / retries / urgent": "1 / 2 / 1", "slowest checks, median": "e2e 15m, unit 5m",
+            "breakages found / fixed, median to fix": "2 / 1, 2h 00m"})
+        self.assertEqual((day_shown["first-pass rate"], day_shown["breakages found / fixed, median to fix"]),
+                         ("–", "0 / 0, –"))
+
+    def test_count_of_landed_segments_is_not_shown(self):
+        self.assertNotIn("landed", tiles(self.shown(train_replies(day=train_report(landed=[(40, 2)]))))[0])
+
+    def recent(self):
+        shown = self.shown(train_replies(week=train_report(
+            landed=[(40, 2), (30, 72)], voided=[(39, 1, "cancelled", "fails TestX")])))
+        return shown[shown.index("3 most recently ended in the last 7 days"):]
+
+    def test_ended_segments_are_listed_newest_first(self):
+        rows = re.findall("<li.*?</li>", self.recent())
+        self.assertEqual(["landed, took 1h 30m" in row for row in rows], [False, True, True])
+        self.assertIn("voided: cancelled — fails TestX", rows[0])
+
+    def test_voided_segment_is_not_linked_as_an_issue(self):
+        self.assertNotIn("/issues/39", self.recent())
+
+    def test_check_request_links_to_its_pull_request(self):
+        shown = self.shown(train_replies(train_status([segment(41)])))
+        self.assertIn("https://github.com/org/p/pull/141", self.car(shown, 41))
+
+    def test_state_of_a_target(self):
+        broken = {"since": utc(2), "failing": [failed_check("unit")], "last_passed": "c" * 40}
+        for status, text in ((train_status(), ">idle<"), (train_status([segment(41)]), ">running<"),
+                             (train_status(paused={"since": utc(1), "reason": "GitHub incident"}), "GitHub incident"),
+                             (train_status(broken=broken), "broken for 2h 00m")):
+            with self.subTest(text):
+                root = make_project(self.base / re.sub("[^a-z]", "", text.lower()))
+                self.tool(root, train_replies(status))
+                self.assertIn(text, self.train(root))
+
+    def test_broken_target_names_its_failing_checks(self):
+        broken = {"since": utc(2), "failing": [failed_check("unit"), failed_check("lint")], "last_passed": "c" * 40}
+        self.assertIn("unit, lint", self.shown(train_replies(train_status(broken=broken))))
+
+    def test_failed_calls_are_shown_on_the_target(self):
+        shown = self.shown(train_replies() | {"/main/status": (404, "target branch does not exist"),
+                                              "/main/report": (400, "since is too early")})
+        self.assertIn("/main/status: 404 target branch does not exist", shown)
+        self.assertIn("Last 24 hours: /main/report: 400 since is too early", shown)
+        self.assertIn("Last 7 days: /main/report: 400 since is too early", shown)
+
+    def test_tool_not_running_is_shown_beside_the_other_projects(self):
+        app, deploy = make_project(self.base / "app"), make_project(self.base / "deploy")
+        register(app, unused_url())
+        self.tool(deploy, train_replies())
+        shown = self.train(app, deploy)
+        self.assertRegex(shown, f'<span class="badge project">app</span>[^<]*unavailable: /config: [^<]*{REFUSED}')
+        self.assertIn('<span class="badge project">deploy</span><span class="title mono">main</span>', shown)
+
+    def test_project_without_the_tool_is_shown_unavailable(self):
+        app, deploy = make_project(self.base / "app"), make_project(self.base / "deploy")
+        self.tool(deploy, train_replies())
+        self.assertRegex(self.train(app, deploy), '<span class="badge project">app</span>[^<]*unavailable: no merge-train tool in .mcp.json')
 
 
 def days_ago(days):
@@ -1144,44 +1382,6 @@ class Window(unittest.TestCase):
         self.write("arch", "archive/history/2026-11-01.json", history(5, decisions=[DECISION]))
         arch = self.session_data(L.load(self.root, NOW), "arch")
         self.assertEqual(len(arch["history"]["decisions"]), 28)
-
-    def test_old_segments_are_left_out_and_metrics_stay_the_same(self):
-        eng = self.ledgers / "eng"
-        recent = segment("train/main/20261203-090000", "landed", at(30), at(29), [61],
-                         [run(at(30), at(29, 20), "pass")], outcomes=[{"issue": 61, "outcome": "landed", "why": "p"}])
-        week = segment("train/main/20261129-090000", "landed", days_ago(5.1), days_ago(5), [62, 63],
-                       [run(days_ago(5.1), days_ago(5.05), "pass")],
-                       [{"test": "U", "kind": "known intermittent", "evidence": "e", "issue": None}],
-                       [{"issue": 62, "outcome": "landed", "why": "p"}, {"issue": 63, "outcome": "landed", "why": "p"}])
-        old = [segment(f"train/main/202611{day:02d}-090000", "landed", days_ago(day + 0.1), days_ago(day), [70 + day],
-                       [run(days_ago(day + 0.1), days_ago(day), "pass")],
-                       outcomes=[{"issue": 70 + day, "outcome": "landed", "why": "p"}]) for day in range(8, 20)]
-        self.write("eng", f"archive/train/{file_name(recent['train_branch'])}", recent, 1)
-        self.write("eng", f"archive/train/{file_name(week['train_branch'])}", week, 5)
-        for data in old:
-            self.write("eng", f"archive/train/{file_name(data['train_branch'])}", data, 10)
-        self.write("eng", "archive/breaks/main__a.json", breakage(days_ago(3), days_ago(2)), 2)
-        self.write("eng", "archive/breaks/main__b.json", breakage(days_ago(12), days_ago(11)), 11)
-        self.archive("eng", 61, 1, queue_entered=at(32))
-        self.archive("eng", 62, 4.9, queue_entered=days_ago(5.6))
-        # Written before its segment ended, so only the landing in a segment read brings it in.
-        self.archive("eng", 63, 9, queue_entered=days_ago(5.5))
-        for day in range(8, 20):
-            self.archive("eng", 70 + day, day, queue_entered=days_ago(day + 0.5))
-
-        data = L.load(self.root, NOW)
-        train = data["trains"]["targets"]["main"]
-        self.assertEqual([s["train_branch"] for s in train["recent"]], [recent["train_branch"], week["train_branch"]])
-        self.assertEqual([b["since"] for b in self.session_data(data, "eng")["breaks"]], [days_ago(3)])
-
-        every = [json.loads(p.read_text()) for p in sorted((eng / "archive" / "train").glob("*.json"))]
-        breaks = [json.loads(p.read_text()) for p in sorted((eng / "archive" / "breaks").glob("*.json"))]
-        queued = {e["issue"]: e["queue_entered"] for e in
-                  (json.loads(p.read_text()) for p in (eng / "archive").glob("*.json"))}
-        expected = {name: L.metrics(every, breaks, queued, NOW, span) for name, span in L.WINDOWS.items()}
-        self.assertEqual(train["metrics"], expected)
-        self.assertEqual(train["metrics"]["7d"]["units_landed"], 3)
-        self.assertEqual(train["metrics"]["7d"]["queue_to_land"]["count"], 3)
 
     def test_data_stays_small_however_long_the_project_runs(self):
         big = dict(DECISION, context="c" * 300, problem="p" * 300, why="y" * 300)

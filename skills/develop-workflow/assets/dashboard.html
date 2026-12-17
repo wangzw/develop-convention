@@ -297,7 +297,7 @@ function segmentDetails(s, repo) {
     <div class="row">${tagBadge(s.tag, repo)}${s.requested_by ? ` <span class="muted">by</span> ${esc(s.requested_by)}` : ""}</div>
     ${s.blocked_by && s.blocked_by !== "none" ? `<div class="row muted">blocked by ${esc(s.blocked_by.replace(/_/g, " "))}${s.blocked_detail ? `: ${esc(typeof s.blocked_detail === "string" ? s.blocked_detail : JSON.stringify(s.blocked_detail))}` : ""}</div>` : ""}
     ${checks ? `<div class="row"><span class="muted">Failing checks</span><ul>${checks}</ul></div>` : ""}
-    ${s.check_pr ? `<div class="row muted">check request #${esc(s.check_pr)}</div>` : ""}`;
+    ${s.check_pr ? `<div class="row muted">check request ${prLink(s.check_pr, repo)}</div>` : ""}`;
 }
 
 function seconds(start, end) {
@@ -342,7 +342,6 @@ function reportTiles(report, label) {
   const jobs = ((report.performance && report.performance.jobs) || []).slice(0, 3)
     .map(j => `${esc(j.name)} ${fmtDuration(j.median_seconds)}`).join(", ") || "–";
   return `<div class="row muted">${esc(label)}</div><div class="tiles">
-    ${tile("landed", (report.landed || []).length + (report.has_more && report.has_more.landed ? "+" : ""))}
     ${tile("median time to land", fmtDuration(rates.median_time_to_land_seconds))}
     ${tile("median run time", fmtDuration(checks.median_run_seconds))}
     ${tile("first-pass rate", fmtRate(rates.first_pass, rates.first_pass_numerator, rates.first_pass_denominator))}
@@ -361,7 +360,7 @@ function targetState(t, now) {
   const status = t.status;
   if (!status) return `<span class="pill warn">no status</span>`;
   if (status.broken) {
-    return `<span class="pill warn">broken for ${fmtDuration(since(status.broken.since, now))}</span> <span class="muted">${esc((status.broken.failing || []).join(", "))}</span>`;
+    return `<span class="pill warn">broken for ${fmtDuration(since(status.broken.since, now))}</span> <span class="muted">${(status.broken.failing || []).map(c => esc(c.check)).join(", ")}</span>`;
   }
   if (status.paused) {
     return `<span class="pill s-queued">paused</span> <span class="muted">${esc(status.paused.reason || "")}</span>`;
@@ -369,11 +368,11 @@ function targetState(t, now) {
   return (status.segments || []).length ? `<span class="pill s-progress">running</span>` : `<span class="pill s-queued">idle</span>`;
 }
 
-function recentRow(item, repo) {
+function recentRow(item) {
   if (item.landed_at) {
     return `<li class="mono">${esc(String(item.base).slice(0, 10))}..${esc(String(item.head).slice(0, 10))} <span class="muted">landed, took ${fmtDuration(item.duration_seconds)}</span></li>`;
   }
-  return `<li>${tagBadge(item.segment_id, repo) || `segment ${esc(item.segment_id)}`} <span class="muted">voided: ${esc(item.reason)}${item.reason_detail ? " — " + esc(item.reason_detail) : ""}</span></li>`;
+  return `<li>segment ${esc(item.segment_id)} <span class="muted">voided: ${esc(item.reason)}${item.reason_detail ? " — " + esc(item.reason_detail) : ""}</span></li>`;
 }
 
 function renderTrains(data) {
@@ -382,13 +381,12 @@ function renderTrains(data) {
   const targets = trains.targets || [];
   const waiting = trains.waiting || [];
   const errors = (data.projects || []).filter(p => p.merge_train_error)
-    .map(p => `<div class="row warn">${projectTag(p.label)}merge-train tool configured but unreachable: ${esc(p.merge_train_error)}</div>`).join("");
+    .map(p => `<div class="row warn">${projectTag(p.label)}merge train unavailable: ${esc(p.merge_train_error)}</div>`).join("");
   if (!targets.length && !waiting.length && !errors) return `<div class="empty">No merge train recorded.</div>`;
   const waitingRow = waiting.length
-    ? `<div class="row"><span class="muted">Waiting to be submitted:</span> ${waiting.map(w => `${projectTag(w.project)}${issueLink(w.issue, repoOf(data, w.project, w.session))} <span class="muted">${fmtDuration(since(w.queue_entered, now))}</span>`).join(", ")}</div>`
+    ? `<div class="row"><span class="muted">Waiting to be submitted:</span> ${waiting.map(w => `${projectTag(w.project)}${issueLink(w.issue, repoOf(data, w.project, w.session))}`).join(", ")}</div>`
     : `<div class="row muted">No unit waiting to be submitted.</div>`;
   const cards = targets.map(t => {
-    const repo = repoOf(data, t.project, null);
     const segments = (t.status && t.status.segments) || [];
     const chain = segments.length
       ? `<div class="chain"><span class="target mono">${esc(t.target)}</span>${segments.map(s => `<span class="arrow">←</span>${car(s, t.project, data, now)}`).join("")}</div>`
@@ -402,7 +400,7 @@ function renderTrains(data) {
       : [];
     const recent = recentItems.length
       ? `<details class="row" data-card="${esc(recentKey)}"${openCards.has(recentKey) ? " open" : ""}><summary>${recentItems.length} most recently ended in the last ${windowDays} days</summary>
-          <ul>${recentItems.map(item => recentRow(item, repo)).join("")}</ul></details>`
+          <ul>${recentItems.map(recentRow).join("")}</ul></details>`
       : "";
     return `<div class="card train${t.status && t.status.broken ? " broken" : ""}">
       <div class="train-head">${projectTag(t.project)}<span class="title mono">${esc(t.target)}</span>${targetState(t, now)}

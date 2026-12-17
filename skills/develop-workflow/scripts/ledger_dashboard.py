@@ -19,6 +19,7 @@ the one defined in references/ledger.md.
 
 import argparse
 import datetime
+import http.client
 import http.server
 import json
 import pathlib
@@ -42,7 +43,7 @@ SESSION_FIELDS = {
     "interaction": (str,),
     "interaction_log": (list,),
     "pre_authorizations": (list,),
-    "repository": (str, type(None)),
+    "repository": (str,),
     "for_user": (list,),
     "decisions": (list,),
     "aligned": (dict, type(None)),
@@ -396,38 +397,46 @@ def train_target_path(target):
 
 
 def train_api_get(base, path, params=None):
-    """GET one merge-train HTTP operation; returns (data, error), error None on success."""
+    """GET one merge-train HTTP operation; returns (data, error), error None on success.
+
+    The tool listens on this host only, so a proxy set for the environment is not used.
+    """
     url = base + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
     try:
-        with urllib.request.urlopen(url, timeout=TRAIN_HTTP_TIMEOUT) as response:
-            return json.loads(response.read().decode("utf-8")), None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=TRAIN_HTTP_TIMEOUT) as response:
+            data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        try:
-            detail = json.loads(error.read().decode("utf-8")).get("detail")
-        except (OSError, ValueError, AttributeError):
-            detail = None
+        with error:
+            try:
+                detail = json.loads(error.read().decode("utf-8")).get("detail")
+            except (OSError, ValueError, AttributeError, http.client.HTTPException):
+                detail = None
         return None, f"{path}: {error.code} {detail or error.reason}"
-    except (OSError, ValueError, urllib.error.URLError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         return None, f"{path}: {error}"
+    if not isinstance(data, dict):
+        return None, f"{path}: the answer is not a JSON object"
+    return data, None
 
 
-def train_targets(project, now):
+def train_targets(project, now, expected):
     """Each of a project's target branches' open segments and windowed metrics.
 
     Returns (targets, error): targets is a dict keyed by target branch name, each holding
-    the `train.status` snapshot and a `train.report` for every window in WINDOWS. error is
-    None when no merge-train tool is registered for this project (targets is then empty)
-    or when every call succeeded, and a message when one was registered but unreachable.
+    the `train.status` snapshot and a `train.report` for every window in WINDOWS. error says
+    why there is no train to show: the registered tool does not answer, or none is registered
+    although the project has units that land by the train (expected).
     """
     base = merge_train_base(project)
     if base is None:
-        return {}, None
+        return {}, "no merge-train tool in .mcp.json" if expected else None
     config, error = train_api_get(base, "/config")
     if error is not None:
         return {}, error
-    names = [t.get("name") for t in ((config or {}).get("targets") or [])
+    names = [t.get("name") for t in (config.get("targets") or [])
              if isinstance(t, dict) and isinstance(t.get("name"), str)]
     out = {}
     for name in names:
@@ -444,16 +453,15 @@ def train_targets(project, now):
 
 def trains(sessions):
     """Units in train mode that are approved but not yet submitted to the merge-train tool."""
-    waiting = []
-    for s in sessions:
-        info = s["session"] or {}
+    held = {}
+    # Both roles hold an entry for a unit; the engineer boards it, so its entry is the one judged.
+    for s in sorted(sessions, key=lambda s: ((s["session"] or {}).get("role") != "engineer", s["dir"])):
         for entry in s["entries"]:
-            if entry.get("landing") == "train" and entry.get("status") in ("on the train", "integrated") \
-                    and entry.get("queue_entered") and not entry.get("segment_id"):
-                waiting.append({"issue": entry.get("issue"), "name": entry.get("name"), "branch": entry.get("branch"),
-                                "queue_entered": entry["queue_entered"], "session": info.get("session")})
-    waiting.sort(key=lambda w: str(w["queue_entered"]))
-    return {"waiting": waiting}
+            held.setdefault(str(entry.get("issue")), (entry, (s["session"] or {}).get("session")))
+    return {"waiting": [
+        {"issue": entry.get("issue"), "name": entry.get("name"), "branch": entry.get("branch"), "session": session}
+        for _, (entry, session) in sorted(held.items())
+        if entry.get("landing") == "train" and entry.get("status") == "approved" and not entry.get("queue_entered")]}
 
 
 def activity(session, entries, now):
@@ -786,7 +794,8 @@ def load(project, now=None, remote=None):
         read_archived(ledgers, since)
         sessions = [session for _, session in ledgers]
         dependencies(sessions)
-    targets, train_error = train_targets(project, now)
+    by_train = any(entry.get("landing") == "train" for s in sessions for entry in s["entries"])
+    targets, train_error = train_targets(project, now, by_train)
     return {
         "project": project.name,
         "generated": now.isoformat(timespec="seconds"),
@@ -914,7 +923,9 @@ def main():
     remotes = None if args.trains else [lambda project=project: remote_state(project) for project in projects]
     data = load_all(projects, remotes=remotes)
     if args.trains:
-        print(json.dumps(data["trains"], ensure_ascii=False, indent=2))
+        errors = [{"project": p["label"], "error": p["merge_train_error"]}
+                  for p in data["projects"] if p["merge_train_error"]]
+        print(json.dumps(dict(data["trains"], errors=errors), ensure_ascii=False, indent=2))
         return
     output = pathlib.Path(args.output).resolve() if args.output else projects[0] / ".workflow" / "dashboard.html"
     output.parent.mkdir(parents=True, exist_ok=True)
