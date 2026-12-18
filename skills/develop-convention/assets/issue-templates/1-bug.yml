@@ -17,6 +17,13 @@ body:
     validations:
       required: false
   - type: input
+    id: introduced-by
+    attributes:
+      label: Introduced by
+      description: The issue whose change caused this bug, if known. Usually filled in by whoever fixes it once the cause is found.
+    validations:
+      required: false
+  - type: input
     id: affected-version
     attributes:
       label: Affected version

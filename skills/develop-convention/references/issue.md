@@ -92,6 +92,15 @@ When an issue has an origin, put the origin issue's number in an "Origin"
 section. This section is optional, and a sub-issue leaves it empty. See
 "Relations between issues" for what origin means.
 
+When the handler of a bug has found which earlier issue's change brought the
+defect in, it puts that issue's number in an "Introduced by" section before
+requesting acceptance; several issues are listed one per line. Origin and
+Introduced by answer different questions: Origin is the issue being worked on
+when the bug was found, Introduced by is the issue whose change caused it, and
+they are often different issues. The section is optional: when the cause cannot
+be traced to earlier work, leave it out, and when that work had no issue, say in
+words what is known.
+
 Both the initiator and the handler may edit the body, including the completion
 criteria. A handler may, for example, translate the body into English. A change
 of requirement must be written into the body. The body's final content is what
